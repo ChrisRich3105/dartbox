@@ -17,6 +17,17 @@ Die ausführliche Anleitung (englisch) steht in der [README.md](README.md).
 
 ## Installation
 
+**Am einfachsten: das Installations-Image.** Jedes [Release](https://github.com/ChrisRich3105/dartbox/releases/latest) enthält `dartbox-<version>-amd64.iso` – der offizielle Debian-Installer mit eingebautem Dartbox, ganz ohne Kommandozeile:
+
+1. ISO auf einen USB-Stick schreiben (z. B. mit [balenaEtcher](https://etcher.balena.io/)).
+2. **Netzwerkkabel** anstecken, den PC vom Stick starten (beim Wyse **F12**) und **Install Dartbox** wählen.
+3. ⚠️ **Die erste interne Festplatte wird gelöscht** (nie der Stick). Der PC installiert sich selbst und **schaltet sich nach einigen Minuten aus** – Stick abziehen und wieder einschalten.
+4. Der erste Start schließt die Einrichtung selbst ab (ca. 10–20 Minuten, Internet nötig) und startet dann in Dartbox. Danach weiter mit Schritt 3 unten (Autodarts verbinden).
+
+Die Box hat den Benutzer `darts` mit dem Startpasswort `dartbox` (beim ersten Login muss ein neues gewählt werden), kein Root-Login. Eigene Images (Benutzer, Sprache, Zeitzone): `bash image/build-iso.sh --help`.
+
+**Oder manuell:**
+
 1. **Debian 12 oder 13 (amd64, „netinst“)** installieren. Bei der Softwareauswahl **keine** Desktop-Umgebung, nur *SSH-Server* und *Standard-Systemwerkzeuge*.
 2. Auf der Box (oder per `ssh benutzer@ip-der-box`):
    ```bash

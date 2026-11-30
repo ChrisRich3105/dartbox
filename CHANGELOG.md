@@ -5,6 +5,13 @@ All notable changes. The section of a version is used as its GitHub release note
 
 Format: `## vX.Y.Z – YYYY-MM-DD`, newest first.
 
+## v1.4.0 – 2026-11-30
+
+Install a Dartbox without typing a single command.
+
+- **Ready-made installer image:** every release now includes `dartbox-<version>-amd64.iso`. Write it to a USB stick, boot the PC from it and choose *Install Dartbox*: Debian and Dartbox install themselves (the first internal disk is erased), and the first start finishes the setup on its own. The box then updates itself as usual. Autodarts still has to be signed in once, as before.
+- The start password of the image (`darts` / `dartbox`) must be changed at the first login.
+
 ## v1.3.4 – 2026-11-26
 
 Fairer results and safer WiFi and updates.

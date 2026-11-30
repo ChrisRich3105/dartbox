@@ -1,5 +1,6 @@
 # Push a tag like v1.2.0 -> tests run -> a GitHub release is published with the notes from
 # CHANGELOG.md. Installed boxes find it within a few hours (or via "Check for updates").
+# The ready-made installer image (ISO) is built afterwards and attached to the release.
 name: Release
 
 on:
@@ -52,3 +53,21 @@ jobs:
           if [ -s notes.md ]; then ARGS+=(--notes-file notes.md); else ARGS+=(--generate-notes); fi
           case "$TAG" in *-*) ARGS+=(--prerelease) ;; esac
           gh release create "$TAG" "${ARGS[@]}"
+
+  image:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the installer image
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xorriso cpio
+          bash image/build-iso.sh --out "dartbox-${GITHUB_REF_NAME#v}-amd64.iso"
+          sha256sum dartbox-*-amd64.iso > "dartbox-${GITHUB_REF_NAME#v}-amd64.iso.sha256"
+
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dartbox-*-amd64.iso dartbox-*-amd64.iso.sha256

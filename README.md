@@ -80,6 +80,29 @@ Switch between them any time from the hub. To make the playroom the start page o
 
 ## Installation
 
+### Quickest: the installer image
+
+Every [release](https://github.com/ChrisRich3105/dartbox/releases/latest) has a ready-made installer image, `dartbox-<version>-amd64.iso` – the official Debian installer with Dartbox built in. No command line needed for installing:
+
+1. Write the ISO to a USB stick (e.g. with [balenaEtcher](https://etcher.balena.io/)).
+2. Plug in the **network cable**, boot the PC from the stick (**F12** on the Wyse) and choose **Install Dartbox**.
+3. ⚠️ **This erases the first internal disk** (never the stick). The PC installs by itself and **powers off** after a few minutes – remove the stick and switch it on again.
+4. The first start finishes the setup on its own (about 10–20 minutes, needs internet) and reboots into Dartbox. Then continue with [3. Connect Autodarts](#3-connect-autodarts-one-time-needs-you).
+
+The box has the user `darts` with the start password `dartbox` (you must choose a new one at the first login) and no root login. Updates come from the hub as usual.
+
+<details><summary>Build your own image (other user, language, time zone, …)</summary>
+
+```bash
+sudo apt install xorriso cpio curl openssl
+bash image/build-iso.sh --user darts --password secret --keymap us --timezone Europe/London
+```
+
+`bash image/build-iso.sh --help` lists all options (hostname, locale, automatic start after a timeout, …). It downloads the current Debian netinst ISO, checks its checksum and adds the unattended install and the Dartbox files of your checkout.
+</details>
+
+Prefer to install Debian yourself? Follow the manual steps below.
+
 ### 1. Install Debian
 
 Install **Debian 12 or 13 (amd64 "netinst")**: [debian.org/download](https://www.debian.org/download).
@@ -313,7 +336,9 @@ playroom/                   playroom web app (plain ES modules, no build step):
 kiosk-extension/            Chromium extension: 🎯 button + remote screen switching
 fonts/                      bundled web fonts (DejaVu Sans + Noto Emoji subsets) and build-fonts.py
 systemd/, config/           units, udev rule, default config
-tests/                      static checks + game engine tests (also run in CI)
+image/                      installer image: build-iso.sh (Debian netinst + preseed), first-boot service
+tests/                      static checks + game engine tests (also run in CI);
+                              test-image.sh installs the image in QEMU (CI: "Installer image" workflow)
 ```
 
 **Tests**
@@ -331,7 +356,7 @@ node tests/run-engine-tests.mjs      # 90+ rule checks for all games and trainin
    ```bash
    git tag v1.1.0 && git push && git push --tags
    ```
-4. GitHub Actions runs the tests and publishes the release. Boxes offer it within a few hours.
+4. GitHub Actions runs the tests, publishes the release and attaches the installer image (ISO). Boxes offer the update within a few hours.
 
 Tags with a suffix (`v1.1.0-beta.1`) become pre-releases and are only offered to boxes with `UPDATE_CHANNEL=beta`.
 

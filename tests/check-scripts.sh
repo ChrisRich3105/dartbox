@@ -13,14 +13,14 @@ for f in bin/* lib/*.py; do
         bash -n "$f" && echo "ok  bash   $f" || { echo "ERR bash   $f"; fail=1; }
     fi
 done
-for f in install.sh get.sh tests/*.sh; do
+for f in install.sh get.sh tests/*.sh image/build-iso.sh image/dartbox-firstboot image/select-disk.sh image/late-command.sh; do
     bash -n "$f" && echo "ok  bash   $f" || { echo "ERR bash   $f"; fail=1; }
 done
 for f in kiosk-extension/manifest.json playroom/package.json; do
     "$PY" -c 'import json, sys; json.load(open(sys.argv[1]))' "$f" && echo "ok  json   $f" || { echo "ERR json   $f"; fail=1; }
 done
 grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' VERSION && echo "ok  VERSION $(cat VERSION)" || { echo "ERR VERSION"; fail=1; }
-if grep -rl $'\r' --include='*' bin lib install.sh get.sh systemd config >/dev/null 2>&1; then
-    echo "ERR Windows line endings (CRLF) found:"; grep -rl $'\r' bin lib install.sh get.sh systemd config; fail=1
+if grep -rl $'\r' --include='*' bin lib install.sh get.sh systemd config image >/dev/null 2>&1; then
+    echo "ERR Windows line endings (CRLF) found:"; grep -rl $'\r' bin lib install.sh get.sh systemd config image; fail=1
 fi
 exit $fail
