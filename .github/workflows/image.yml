@@ -1,0 +1,40 @@
+# Builds the installer image and tests it end to end in QEMU (BIOS and UEFI):
+# unattended install from a virtual USB stick, then the first boot until the hub answers.
+# Runs when the image files change, or by hand (Actions -> Installer image -> Run workflow).
+name: Installer image
+
+on:
+  push:
+    branches: ["image/**"]
+  pull_request:
+    paths: ["image/**", "tests/test-image.sh", ".github/workflows/image.yml"]
+  workflow_dispatch:
+
+jobs:
+  boot-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: [bios, uefi]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xorriso cpio qemu-system-x86 qemu-utils ovmf
+
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm || true
+          ls -l /dev/kvm || true
+
+      - name: Build the image (auto-start after 3 s, serial console for the log)
+        run: bash image/build-iso.sh --out test.iso --timeout 3 --kernel-args "console=ttyS0,115200n8"
+
+      - name: Install and first boot in QEMU
+        run: bash tests/test-image.sh test.iso ${{ matrix.firmware }}

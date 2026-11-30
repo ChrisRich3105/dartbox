@@ -1,0 +1,15 @@
+[Unit]
+Description=Dartbox first-boot installation
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=!/var/lib/dartbox/firstboot-done
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/dartbox-firstboot
+TimeoutStartSec=infinity
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target
