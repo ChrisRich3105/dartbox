@@ -6,6 +6,8 @@ Thumbs.db
 *.swp
 .vscode/
 .idea/
-# local test data
+# local test data (VS Code "Playroom (local)" launch)
+/.dev/
+/playroom/fonts/
 /tmp/
 *.log

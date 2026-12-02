@@ -1,5 +1,6 @@
 // Aggregates history records into per-player statistics.
 // History record: { id, ts, type, stype, title, training, cfg, players:[{id,name}], winner, ranking, stats:{pid: summary} }
+// Team games also carry teams: [[pid, …], …] and winners: [pid, …] (winner is null then).
 
 const sum = (rs, k) => rs.reduce((a, r) => a + (+r[k] || 0), 0);
 const max = (rs, k) => rs.reduce((a, r) => Math.max(a, +r[k] || 0), 0);
@@ -74,6 +75,50 @@ export const STAT_TYPES = {
     ],
     series: { label: 'Darts needed', get: (r) => (r.finished ? r.finishDarts : null) },
   },
+  golf: {
+    title: 'Golf',
+    groupBy: 'course',
+    cards: (rs) => [
+      ['Best round', rs.length ? Math.min(...rs.map((r) => r.total)) : '–'],
+      ['Strokes per hole', ratio(sum(rs, 'strokes'), sum(rs, 'holes'))],
+      ['Holes in one', sum(rs, 'aces')],
+    ],
+    series: { label: 'Strokes', get: (r) => r.total },
+  },
+  scram: {
+    title: 'Scram',
+    cards: (rs) => [
+      ['Points per visit as scorer', ratio(sum(rs, 'points'), sum(rs, 'scoreDarts'), 3, 1)],
+      ['Darts per number as stopper', ratio(sum(rs, 'stopDarts'), sum(rs, 'closed'), 1, 1) || '–'],
+      ['Best total', max(rs, 'total')],
+    ],
+    series: { label: 'Points', get: (r) => r.total },
+  },
+  ninelives: {
+    title: 'Nine Lives',
+    cards: (rs) => [['Hit %', ratio(sum(rs, 'hits'), sum(rs, 'darts'), 100, 1)], ['Lives lost per game', ratio(sum(rs, 'livesLost'), rs.length, 1, 1)]],
+    series: { label: 'Hit %', get: (r) => r.hitPct },
+  },
+  ladder121: {
+    title: '121 checkout ladder',
+    groupBy: 'start',
+    cards: (rs) => [
+      ['Highest finish', max(rs, 'best') || '–'],
+      ['Success %', ratio(sum(rs, 'success'), sum(rs, 'attempts'), 100, 1)],
+      ['Finishes', `${sum(rs, 'success')}/${sum(rs, 'attempts')}`],
+    ],
+    series: { label: 'Highest finish', get: (r) => r.best || null },
+  },
+  jdc: {
+    title: 'JDC Challenge',
+    cards: (rs) => [
+      ['Best score', max(rs, 'score')],
+      ['Average score', rs.length ? Math.round(sum(rs, 'score') / rs.length) : '–'],
+      ['Doubles hit %', ratio(sum(rs, 'doubles'), rs.length * 21, 100, 1)],
+      ['Shanghais', sum(rs, 'shanghais')],
+    ],
+    series: { label: 'Score', get: (r) => r.score },
+  },
   countup: {
     title: 'Count Up',
     cards: (rs) => [['Best total', max(rs, 'total')], ['Average per visit', ratio(sum(rs, 'points'), sum(rs, 'darts'), 3, 1)]],
@@ -81,7 +126,7 @@ export const STAT_TYPES = {
   },
 };
 
-const GROUP_LABEL = { any: 'any segment', single: 'singles', double: 'doubles', treble: 'trebles' };
+const GROUP_LABEL = { any: 'any segment', single: 'singles', double: 'doubles', treble: 'trebles', 121: 'from 121', 101: 'from 101', 81: 'from 81', 61: 'from 61' };
 
 /** Statistics for one player: [{stype, title, count, wins, cards, series:[{ts, v}], doubles}] */
 export function playerStats(history, pid) {
@@ -99,7 +144,7 @@ export function playerStats(history, pid) {
     const g = groups.get(key);
     g.recs.push(st);
     g.entries.push(rec);
-    if (rec.winner === pid && rec.players.length > 1) g.wins++;
+    if ((rec.winners ? rec.winners.includes(pid) : rec.winner === pid) && rec.players.length > 1) g.wins++;
   }
   return [...groups.values()].map((g) => {
     const def = STAT_TYPES[g.stype];

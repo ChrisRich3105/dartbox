@@ -306,10 +306,150 @@ export class AtcTraining extends AroundTheClock {
 export class X01Training extends X01 {
   static id = 'x01-training';
   static title = 'Solo X01';
+  static teams = false;
   static desc = 'Practise legs of 501 (or 301 …) on your own – averages, first 9, checkout %.';
   static training = true;
   static maxPlayers = 4;
-  static settings = X01.settings.map((s) => (s.key === 'legs' ? { ...s, default: 5 } : s)).filter((s) => s.key !== 'sets' && s.key !== 'maxRounds');
+  static settings = X01.settings.map((s) => (s.key === 'legs' ? { ...s, default: 5 } : s)).filter((s) => !['sets', 'maxRounds', 'teams'].includes(s.key));
 }
 
-export const TRAININGS = [X01Training, Bobs27, Doubles, CheckoutPractice, TargetPractice, AtcTraining];
+// ======================================================================= 121 checkout ladder
+export class Ladder121 extends CheckoutPractice {
+  static id = 'ladder121';
+  static title = '121 checkout ladder';
+  static desc = 'Check out 121 within 9 darts. Done: the next finish is one higher. Missed: back down. How high can you climb?';
+  static stype = 'ladder121';
+  static settings = [
+    { key: 'start', label: 'Start at', options: opts([61, 81, 101, 121]), default: 121 },
+    { key: 'attempts', label: 'Number of finishes', options: opts([10, 15, 20, 30]), default: 10 },
+    { key: 'limit', label: 'Darts per finish', options: [[3, '3 (one visit)'], [6, '6 (two visits)'], [9, '9 (three visits)']], default: 9 },
+    { key: 'onFail', label: 'After a miss', options: [['start', 'Back to the start'], ['down', 'One down (not below the start)'], ['stay', 'Same finish again']], default: 'start' },
+    { key: 'outMode', label: 'Check-out', options: [['double', 'Double out'], ['master', 'Master out'], ['straight', 'Straight out']], default: 'double' },
+  ];
+
+  initStats() { return { ...super.initStats(), best: 0, top: 0 }; }
+
+  initLeg() {
+    const g = this.g, start = +this.cfg.start;
+    g.seq = Array(+this.cfg.attempts).fill(null);       // only its length is used: number of finishes
+    g.idx = fill(this.n, 0);
+    g.tgt = fill(this.n, start);
+    g.rem = fill(this.n, start);
+    g.used = fill(this.n, 0);
+  }
+
+  advance(i, ok) {
+    const g = this.g, p = this.s.ps[i], t = g.tgt[i], start = +this.cfg.start;
+    p.attempts++; p.darts += g.used[i]; p.top = Math.max(p.top, t);
+    if (ok) { p.success++; p.successDarts += g.used[i]; p.best = Math.max(p.best, t); }
+    p.results.push([t, ok ? g.used[i] : 0]);
+    this.emit(ok ? 'checkout' : 'fail', { i, value: t });
+    g.idx[i]++; g.used[i] = 0;
+    g.tgt[i] = ok ? t + 1 : { down: Math.max(start, t - 1), stay: t }[this.cfg.onFail] ?? start;
+    g.rem[i] = g.tgt[i];
+    if (g.idx[i] >= g.seq.length) { finish(this, i, ok ? 'Checked out – session complete' : 'Session complete'); return; }
+    this.closeVisit(ok ? `Checked out – next: ${g.tgt[i]}` : `Missed – next: ${g.tgt[i]}`, ok ? 'great' : 'bad');
+  }
+
+  standing(i) { return this.s.ps[i].best * 1000 + this.s.ps[i].success; }
+  traceValue(i) { return this.g.tgt[i]; }
+
+  view() {
+    const g = this.g;
+    return {
+      info: `from ${this.cfg.start} · ${this.cfg.limit} darts each`, hint: this.hint(),
+      cols: this.s.players.map((_, i) => {
+        const p = this.s.ps[i];
+        return this.col(i, g.idx[i] >= g.seq.length ? '✓' : g.rem[i],
+          [`Finish ${Math.min(g.idx[i] + 1, g.seq.length)}/${g.seq.length} · ${g.tgt[i]}`, `Best: ${p.best || '–'}`, `Darts left ${+this.cfg.limit - g.used[i]}`]);
+      }),
+    };
+  }
+
+  summary(i) {
+    const p = this.s.ps[i];
+    return { attempts: p.attempts, success: p.success, darts: p.darts, successDarts: p.successDarts, results: p.results,
+      best: p.best, top: p.top, successPct: pct(p.success, p.attempts), start: +this.cfg.start };
+  }
+}
+
+// ======================================================================= JDC Challenge
+// Part 1: Shanghai 10–15, three darts each, points as hit, +100 for single+double+treble in one visit.
+// Part 2: one dart at each double D1–D20 (50 each), then bull (100); three doubles per visit.
+// Part 3: Shanghai 15–20 like part 1. 19 visits, 57 darts, maximum 1050 + 1100 + 1230 = 3380.
+export class JdcChallenge extends Game {
+  static id = 'jdc';
+  static title = 'JDC Challenge';
+  static desc = 'The junior academy test: Shanghai 10–15, one dart at every double (50 each, bull 100), Shanghai 15–20. Maximum 3380.';
+  static stype = 'jdc';
+  static training = true;
+  static maxPlayers = 4;
+  static settings = [];
+
+  initStats() { return { darts: 0, part1: 0, part2: 0, part3: 0, shanghais: 0, doubles: 0 }; }
+  initLeg() { this.g.score = fill(this.n, 0); }
+  part() { const r = this.s.round; return r <= 6 ? 1 : r <= 13 ? 2 : 3; }
+  number() { const r = this.s.round; return r <= 6 ? 9 + r : r + 1; }   // part 3: rounds 14–19 → 15–20
+  /** target of dart k (0–2) of this visit in part 2: D1 … D20, then bull */
+  double(k) { const x = (this.s.round - 7) * 3 + k + 1; return x > 20 ? 25 : x; }
+  onVisitStart() { this.g.bonus = false; }
+
+  add(i, pts) {
+    this.g.score[i] += pts;
+    this.s.ps[i]['part' + this.part()] += pts;
+  }
+
+  onDart(d, i) {
+    const s = this.s, p = s.ps[i];
+    if (this.part() === 2) {
+      const t = this.double(s.visit.length - 1);
+      if (d.n === t && d.m === 2) { this.add(i, t === 25 ? 100 : 50); p.doubles++; this.emit('hit', { i }); }
+      return;
+    }
+    const t = this.number();
+    if (d.n !== t || !d.m) return;
+    this.add(i, score(d));
+    this.emit('hit', { i });
+    const ms = new Set(s.visit.filter((x) => x.n === t).map((x) => x.m));
+    if (!this.g.bonus && ms.has(1) && ms.has(2) && ms.has(3)) {
+      this.g.bonus = true;
+      this.add(i, 100);
+      p.shanghais++;
+      this.msg('Shanghai! +100', 'great');
+      this.emit('shanghai', { i });
+    }
+  }
+
+  onVisitEnd(i) { this.s.ps[i].darts += this.visitDarts(); }
+  maxRounds() { return 19; }
+  standing(i) { return this.g.score[i]; }
+  traceValue(i) { return this.g.score[i]; }
+
+  targets() {
+    if (this.s.legWinner !== null) return [];
+    if (this.part() === 2) return this.s.visit.length < 3 ? [{ n: this.double(this.s.visit.length), m: 2 }] : [];
+    return [{ n: this.number(), m: 0 }];
+  }
+
+  hint() {
+    if (this.s.legWinner !== null) return '';
+    if (this.part() === 2) {
+      return `Target: ${dlabel(this.double(Math.min(this.s.visit.length, 2)))}`;
+    }
+    return `Shanghai: ${this.number()}`;
+  }
+
+  view() {
+    return {
+      info: `Part ${this.part()}/3 · ${this.infoLine()}`, hint: this.hint(),
+      cols: this.s.players.map((_, i) => {
+        const p = this.s.ps[i];
+        return this.col(i, this.g.score[i], [`${p.part1} · ${p.part2} · ${p.part3}`, `Doubles ${p.doubles}/21`]);
+      }),
+    };
+  }
+
+  summary(i) { return { ...this.s.ps[i], score: this.g.score[i] }; }
+}
+
+export const TRAININGS = [X01Training, Bobs27, Doubles, CheckoutPractice, Ladder121, TargetPractice, AtcTraining, JdcChallenge];

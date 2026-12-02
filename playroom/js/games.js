@@ -7,6 +7,9 @@ const opts = (vals) => vals.map((v) => [v, String(v)]);
 const fill = (n, v) => Array.from({ length: n }, () => (typeof v === 'function' ? v() : v));
 const LEGS = { key: 'legs', label: 'Legs (first to)', options: opts(range(1, 11)), default: 1 };
 const SETS = { key: 'sets', label: 'Sets (first to)', options: opts(range(1, 7)), default: 1 };
+// players are dealt into teams in list order (1st → team 1, 2nd → team 2, …), team mates alternate
+const TEAMS = { key: 'teams', label: 'Teams', options: [[0, 'Off (everyone for themselves)'], [2, '2 teams'], [3, '3 teams'], [4, '4 teams']], default: 0 };
+const legsStats = (game, w) => game.s.ps.forEach((p, k) => { p.legsPlayed++; if (game.sideOf(k) === w) p.legsWon++; });
 const avg3 = (points, darts) => (darts ? Math.round((points / darts) * 300) / 100 : 0);
 const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : 0);
 
@@ -16,12 +19,14 @@ export class X01 extends Game {
   static title = 'X01';
   static desc = 'Count down from 301, 501, … to exactly zero.';
   static stype = 'x01';
+  static teams = true;
   static settings = [
     { key: 'start', label: 'Start score', options: opts([101, 170, 201, 301, 401, 501, 601, 701, 801, 901, 1001]), default: 501 },
     { key: 'inMode', label: 'Check-in', options: [['straight', 'Straight in'], ['double', 'Double in'], ['master', 'Master in (D/T)']], default: 'straight' },
     { key: 'outMode', label: 'Check-out', options: [['double', 'Double out'], ['straight', 'Straight out'], ['master', 'Master out (D/T)']], default: 'double' },
     LEGS, SETS,
     { key: 'maxRounds', label: 'Round limit', options: [[0, 'none'], ...opts([10, 15, 20, 25, 30, 40, 50])], default: 0 },
+    TEAMS,
   ];
 
   initStats() {
@@ -72,7 +77,7 @@ export class X01 extends Game {
   }
 
   onVisitEnd(i) {
-    const g = this.g, p = this.s.ps[i];
+    const g = this.g, p = this.ps(i);
     const darts = this.visitDarts();
     const pts = g.bust ? 0 : g.vsRem - g.rem[i];
     if (g.legDarts[i] < 9) {
@@ -89,15 +94,13 @@ export class X01 extends Game {
     if (g.rem[i] === 0) {
       p.coHits++;
       p.highCo = Math.max(p.highCo, g.vsRem);
-      p.bestLeg = p.bestLeg ? Math.min(p.bestLeg, g.legDarts[i]) : g.legDarts[i];
+      if (!this.teamMode) p.bestLeg = p.bestLeg ? Math.min(p.bestLeg, g.legDarts[i]) : g.legDarts[i];   // a team leg is not a personal best
     }
     g.visits[i].push(g.bust ? 'Bust' : pts);
     if (g.visits[i].length > 5) g.visits[i].shift();
   }
 
-  onLegWon(w) {
-    this.s.ps.forEach((p, i) => { p.legsPlayed++; if (i === w) p.legsWon++; });
-  }
+  onLegWon(w) { legsStats(this, w); }
 
   maxRounds() { return +this.cfg.maxRounds || 0; }
   standing(i) { return -this.g.rem[i]; }
@@ -105,7 +108,7 @@ export class X01 extends Game {
 
   callTurn(i) {
     const rem = this.g.rem[i];
-    return this.g.opened[i] && rem <= 170 && checkout(rem, 3, this.cfg.outMode) ? `${this.name(i)}, you require ${rem}` : '';
+    return this.g.opened[i] && rem <= 170 && checkout(rem, 3, this.cfg.outMode) ? `${this.throwerName(i)}, you require ${rem}` : '';
   }
 
   targets() {
@@ -137,7 +140,7 @@ export class X01 extends Game {
       info: `${this.cfg.start} · ${this.cfg.inMode !== 'straight' ? this.cfg.inMode + ' in · ' : ''}${this.cfg.outMode} out · ${this.infoLine()}`,
       hint: this.hint(),
       cols: this.s.players.map((_, i) => {
-        const p = this.s.ps[i];
+        const p = this.sideStats(i);
         return this.col(i, g.rem[i], [
           `⌀ ${avg3(p.points, p.darts).toFixed(2)}`,
           g.visits[i].length ? 'Last: ' + g.visits[i].slice(-3).join(', ') : '',
@@ -151,7 +154,7 @@ export class X01 extends Game {
     const p = this.s.ps[i];
     return {
       ...p, avg: avg3(p.points, p.darts), first9: avg3(p.f9points, p.f9darts),
-      coPct: pct(p.coHits, p.coAttempts), start: +this.cfg.start,
+      coPct: pct(p.coHits, p.coAttempts), start: +this.cfg.start, ...(this.teamMode ? { team: true } : {}),
     };
   }
 }
@@ -164,11 +167,13 @@ export class Cricket extends Game {
   static title = 'Cricket';
   static desc = 'Close 15–20 and bull with three marks each; score on numbers your opponents have not closed.';
   static stype = 'cricket';
+  static teams = true;
   static settings = [
     { key: 'variant', label: 'Scoring', options: [['standard', 'Standard (points for you)'], ['cutthroat', 'Cut-throat (points to opponents)'], ['noscore', 'No score (just close)']], default: 'standard' },
     { key: 'numbers', label: 'Numbers', options: [['classic', '15–20 + Bull'], ['tactics', 'Tactics: 10–20 + Bull'], ['random', 'Random: 6 numbers + Bull']], default: 'classic' },
     LEGS, SETS,
     { key: 'maxRounds', label: 'Round limit', options: [[0, 'none'], ...opts([10, 15, 20, 25, 30])], default: 20 },
+    TEAMS,
   ];
 
   initStats() { return { darts: 0, marks: 0, legsPlayed: 0, legsWon: 0 }; }
@@ -206,7 +211,7 @@ export class Cricket extends Game {
       else g.score[i] += pts;
     }
     g.visitMarks += counted;
-    this.s.ps[i].marks += counted;
+    this.ps(i).marks += counted;
     if (counted) this.emit('hit', { i });
     if (this.allClosed(i)) {
       const others = this.s.players.map((_, j) => j).filter((j) => j !== i);
@@ -219,13 +224,13 @@ export class Cricket extends Game {
   }
 
   onVisitEnd(i) {
-    this.s.ps[i].darts += this.visitDarts();
+    this.ps(i).darts += this.visitDarts();
     const m = this.g.visitMarks;
     if (m >= 9) { this.msg('White horse! 9 marks', 'great'); this.emit('whitehorse', { i, marks: m }); }
     else if (m >= 5) { this.msg(`${m} marks`, 'good'); this.emit('marks', { i, marks: m }); }
   }
 
-  onLegWon(w) { this.s.ps.forEach((p, i) => { p.legsPlayed++; if (i === w) p.legsWon++; }); }
+  onLegWon(w) { legsStats(this, w); }
   maxRounds() { return +this.cfg.maxRounds || 0; }
   traceValue(i) { return this.cfg.variant === 'noscore' ? this.totalMarks(i) : this.g.score[i]; }
 
@@ -251,7 +256,7 @@ export class Cricket extends Game {
       info: `${{ standard: 'Standard', cutthroat: 'Cut-throat', noscore: 'No score' }[this.cfg.variant]} · ${this.infoLine()}`,
       hint: '',
       cols: this.s.players.map((_, i) => {
-        const p = this.s.ps[i];
+        const p = this.sideStats(i);
         return this.col(i, this.cfg.variant === 'noscore' ? this.totalMarks(i) : g.score[i],
           [`MPR ${p.darts ? (p.marks / p.darts * 3).toFixed(2) : '0.00'}`]);
       }),
@@ -267,7 +272,7 @@ export class Cricket extends Game {
 
   summary(i) {
     const p = this.s.ps[i];
-    return { ...p, mpr: p.darts ? Math.round((p.marks / p.darts) * 300) / 100 : 0, variant: this.cfg.variant };
+    return { ...p, mpr: p.darts ? Math.round((p.marks / p.darts) * 300) / 100 : 0, variant: this.cfg.variant, ...(this.teamMode ? { team: true } : {}) };
   }
 }
 
@@ -689,4 +694,203 @@ export class Gotcha extends Game {
   }
 }
 
-export const GAMES = [X01, Cricket, AroundTheClock, Shanghai, Killer, HalveIt, CountUp, Baseball, Gotcha];
+// ======================================================================= Golf
+const GOLF_STROKES = { 1: 3, 2: 1, 3: 2 };            // single 3, double 1 (hole in one), treble 2; miss 5
+
+export class Golf extends Game {
+  static id = 'golf';
+  static title = 'Golf';
+  static desc = '9 or 18 holes, hole n is number n. Double = 1 stroke, treble = 2, single = 3, miss = 5. Fewest strokes wins.';
+  static stype = 'golf';
+  static settings = [
+    { key: 'holes', label: 'Holes', options: [[9, '9 (1–9)'], [18, '18 (1–18)']], default: 9 },
+    { key: 'counts', label: 'Which dart counts', options: [['last', 'The last one thrown (stop with Next)'], ['best', 'The best of three']], default: 'last' },
+  ];
+
+  initStats() { return { darts: 0, strokes: 0, holes: 0, aces: 0 }; }
+  initLeg() { this.g.score = fill(this.n, 0); this.g.card = fill(this.n, () => []); }
+  hole() { return Math.min(this.s.round, +this.cfg.holes); }
+  strokes(d) { return d.n === this.hole() && d.m ? GOLF_STROKES[d.m] : 5; }
+  onVisitStart() { this.g.vs = null; this.g.thrown = 0; }
+
+  onDart(d, i) {
+    const g = this.g;
+    if (this.padding && g.vs !== null) return;       // Next after a dart = "keep that one"
+    if (!this.padding) g.thrown++;
+    const st = this.strokes(d);
+    g.vs = this.cfg.counts === 'best' && g.vs !== null ? Math.min(g.vs, st) : st;
+    if (st < 5) this.emit('hit', { i });
+    if (st === 1) this.closeVisit('Hole in one!', 'great');
+  }
+
+  onVisitEnd(i) {
+    const g = this.g, p = this.s.ps[i], st = g.vs ?? 5;
+    p.darts += g.thrown; p.strokes += st; p.holes++;
+    if (st === 1) p.aces++;
+    g.score[i] += st;
+    g.card[i].push(st);
+  }
+
+  maxRounds() { return +this.cfg.holes; }
+  standing(i) { return -this.g.score[i]; }
+  traceValue(i) { return this.g.score[i]; }
+  targets() { return this.s.legWinner === null ? [{ n: this.hole(), m: 0 }] : []; }
+  hint() {
+    if (this.s.legWinner !== null) return '';
+    const v = this.g.vs;
+    return `Hole ${this.hole()}` + (v !== null && this.cfg.counts === 'last' && !this.s.visitClosed ? ` · counts ${v} – Next to keep it` : '');
+  }
+  view() {
+    const g = this.g;
+    return {
+      info: `${this.cfg.holes} holes · ${this.infoLine()}`, hint: this.hint(),
+      cols: this.s.players.map((_, i) => this.col(i, g.score[i], [g.card[i].length ? 'Last: ' + g.card[i].slice(-3).join(', ') : ''])),
+    };
+  }
+  summary(i) {
+    const p = this.s.ps[i];
+    return { ...p, total: this.g.score[i], perHole: p.holes ? Math.round((p.strokes / p.holes) * 100) / 100 : 0, course: `${this.cfg.holes} holes` };
+  }
+}
+
+// ======================================================================= Scram
+export class Scram extends Game {
+  static id = 'scram';
+  static title = 'Scram';
+  static desc = 'For two, in two innings: the stopper closes numbers with one hit each, the scorer scores on every number still open. Then roles swap – most points wins.';
+  static stype = 'scram';
+  static minPlayers = 2;
+  static maxPlayers = 2;
+  static settings = [
+    { key: 'bull', label: 'Numbers', options: [[true, '1–20 + Bull'], [false, '1–20']], default: true },
+    LEGS,
+  ];
+
+  initStats() { return { darts: 0, points: 0, scoreDarts: 0, closed: 0, stopDarts: 0 }; }
+
+  initLeg() {
+    const g = this.g;
+    g.score = fill(2, 0);
+    g.inning = 1;
+    g.stopper = this.s.legStarter;                    // whoever starts the leg stops first
+    g.closed = {};
+  }
+
+  get nums() { return [...range(1, 20), ...(String(this.cfg.bull) === 'true' ? [25] : [])]; }
+  isOpen(n) { return this.nums.includes(n) && !this.g.closed[n]; }
+  openNums() { return this.nums.filter((n) => !this.g.closed[n]); }
+  onVisitStart(i) { this.g.role = i === this.g.stopper ? 'stop' : 'score'; }
+
+  onDart(d, i) {
+    const g = this.g, p = this.s.ps[i];
+    if (!d.m || !this.isOpen(d.n)) return;
+    if (g.role === 'stop') {
+      g.closed[d.n] = true; p.closed++;
+      this.emit('hit', { i });
+      if (!this.openNums().length) this.endInning();
+    } else {
+      g.score[i] += score(d); p.points += score(d);
+      this.emit('hit', { i });
+    }
+  }
+
+  endInning() {
+    const g = this.g;
+    if (g.inning === 1) {
+      g.inning = 2; g.stopper = 1 - g.stopper; g.closed = {};
+      this.closeVisit('All closed – roles swap', 'info');
+      return;
+    }
+    if (g.score[0] === g.score[1]) this.drawLeg('All closed');
+    else this.winLeg(g.score[0] > g.score[1] ? 0 : 1, 'All closed');
+  }
+
+  onVisitEnd(i) {
+    const p = this.s.ps[i], d = this.visitDarts();
+    p.darts += d;
+    if (this.g.role === 'stop') p.stopDarts += d; else p.scoreDarts += d;
+  }
+
+  standing(i) { return this.g.score[i]; }
+  traceValue(i) { return this.g.score[i]; }
+
+  targets() {
+    if (this.s.legWinner !== null) return [];
+    const open = this.openNums();
+    if (this.cur === this.g.stopper) return open.map((n) => ({ n, m: 0 }));
+    const best = open.filter((n) => n !== 25).sort((a, b) => b - a)[0];
+    return best ? [{ n: best, m: 3 }] : open.map((n) => ({ n, m: 0 }));
+  }
+
+  hint() {
+    if (this.s.legWinner !== null) return '';
+    const open = this.openNums().length;
+    return this.cur === this.g.stopper ? `Stopper: close them – ${open} open` : `Scorer: score on the ${open} open numbers`;
+  }
+
+  view() {
+    const g = this.g;
+    return {
+      info: `Inning ${g.inning}/2 · ${this.infoLine()}`, hint: this.hint(),
+      cols: this.s.players.map((_, i) => this.col(i, g.score[i], i === g.stopper
+        ? ['Stopper', 'Open: ' + this.openNums().map((n) => (n === 25 ? 'B' : n)).join(' ')] : ['Scorer'])),
+    };
+  }
+
+  summary(i) {
+    const p = this.s.ps[i];
+    return { ...p, total: this.g.score[i], ppv: p.scoreDarts ? Math.round((p.points / p.scoreDarts) * 300) / 100 : 0 };
+  }
+}
+
+// ======================================================================= Nine Lives
+export class NineLives extends AroundTheClock {
+  static id = 'ninelives';
+  static title = 'Nine Lives';
+  static desc = 'Around the Clock with lives: miss your number with all three darts and lose a life. First round the board – or last one standing – wins.';
+  static stype = 'ninelives';
+  static minPlayers = 2;
+  static settings = [
+    { key: 'lives', label: 'Lives', options: opts([3, 5, 9]), default: 3 },
+    { key: 'bull', label: 'Finish on bull', options: [[true, 'Yes'], [false, 'No']], default: true },
+    LEGS,
+  ];
+
+  initStats() { return { ...super.initStats(), livesLost: 0 }; }
+  initLeg() { super.initLeg(); this.g.lives = fill(this.n, +this.cfg.lives); this.g.outOrder = []; }
+  onVisitStart() { this.g.vhit = false; }
+
+  onDart(d, i) {
+    const before = this.g.pos[i];
+    super.onDart(d, i);
+    if (this.g.pos[i] !== before) this.g.vhit = true;
+  }
+
+  onVisitEnd(i) {
+    super.onVisitEnd(i);
+    const g = this.g, s = this.s;
+    if (g.vhit || s.legWinner !== null) return;
+    g.lives[i]--; s.ps[i].livesLost++;
+    if (g.lives[i] > 0) { this.msg(`${this.name(i)} loses a life`, 'bad'); this.emit('fail', { i }); return; }
+    s.out[i] = true;
+    g.outOrder.push(i);
+    this.msg(`${this.name(i)} is out!`, 'bad');
+    this.emit('out', { i });
+    if (this.aliveCount() === 1) this.winLeg(s.out.findIndex((o) => !o), 'Last one standing');
+  }
+
+  standing(i) { return this.s.out[i] ? this.g.outOrder.indexOf(i) : 1000 + this.g.pos[i] * 10 + this.g.lives[i]; }
+
+  view() {
+    const g = this.g;
+    return {
+      info: `${this.cfg.lives} lives · ${this.infoLine()}`, hint: this.hint(),
+      cols: this.s.players.map((_, i) => this.col(i, this.s.out[i] ? '✗' : this.targetLabel(this.target(i)),
+        ['❤'.repeat(Math.max(0, g.lives[i])) || '—', `${g.pos[i]}/${g.seq.length} done`])),
+    };
+  }
+
+  summary(i) { return { ...super.summary(i), livesLeft: this.g.lives[i] }; }
+}
+
+export const GAMES = [X01, Cricket, AroundTheClock, Shanghai, Killer, HalveIt, CountUp, Baseball, Gotcha, Golf, Scram, NineLives];

@@ -265,8 +265,22 @@ def write_history(records):
 
 
 # ------------------------------------------------------------------ board manager
+def dart_coords(t):
+    """Where the board saw the dart: (x, y) as the board manager reports it (2.0 nested coords,
+    2.1 flat coordsX/coordsY), or None. The playroom converts and checks it against the bed."""
+    c = t.get("coords") if isinstance(t.get("coords"), dict) else None
+    x, y = (c.get("x"), c.get("y")) if c is not None else (t.get("coordsX"), t.get("coordsY"))
+    try:
+        x, y = float(x), float(y)
+    except (TypeError, ValueError):
+        return None
+    if x != x or y != y or abs(x) > 5 or abs(y) > 5:      # NaN or nonsense
+        return None
+    return round(x, 4), round(y, 4)
+
+
 def norm_dart(t):
-    """Board manager dart (2.0 nested or 2.1 flat) -> {n, m, name}. n=25 is bull, m=0 is a miss."""
+    """Board manager dart (2.0 nested or 2.1 flat) -> {n, m, name[, x, y]}. n=25 is bull, m=0 is a miss."""
     seg = t.get("segment") if isinstance(t.get("segment"), dict) else None
     if seg is not None:
         name, num, mult, bed = seg.get("name"), seg.get("number"), seg.get("multiplier"), seg.get("bed")
@@ -277,10 +291,15 @@ def norm_dart(t):
     except (TypeError, ValueError):
         num, mult = 0, 0
     if bed == "Outside" or mult <= 0 or num <= 0:
-        return {"n": 0, "m": 0, "name": name or "Miss"}
-    if num == 25 or str(name).lower().startswith("bull"):
-        return {"n": 25, "m": 2 if mult >= 2 else 1, "name": name}
-    return {"n": num, "m": max(1, min(3, mult)), "name": name}
+        out = {"n": 0, "m": 0, "name": name or "Miss"}
+    elif num == 25 or str(name).lower().startswith("bull"):
+        out = {"n": 25, "m": 2 if mult >= 2 else 1, "name": name}
+    else:
+        out = {"n": num, "m": max(1, min(3, mult)), "name": name}
+    xy = dart_coords(t)
+    if xy is not None:
+        out["x"], out["y"] = xy
+    return out
 
 
 def board_state():

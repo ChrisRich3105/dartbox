@@ -70,6 +70,11 @@ main#app.full { max-width: none; padding: 10px 14px; }
 .pcol.out { opacity: .4; }
 .pcol.winner { border-color: var(--gold); }
 .pcol .nm { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pcol .up { font-size: 13px; color: var(--acc); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pcol:not(.active) .up { color: var(--mut); }
+.chip.team { margin-left: 6px; padding: 2px 9px; font-size: 12px; }
+.chip.team.t0 { background: #0d3350; color: #8fd0ff; } .chip.team.t1 { background: #4a1426; color: #ff9db8; }
+.chip.team.t2 { background: #143d22; color: #8ee6a8; } .chip.team.t3 { background: #4a3608; color: #ffd27a; }
 .pcol .big { font-size: clamp(34px, 7vw, 72px); font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; }
 .pcol .sub { font-size: 13px; color: var(--mut); min-height: 1.3em; }
 .pcol .legs { position: absolute; top: 8px; right: 10px; font-size: 12px; color: var(--mut); }
@@ -130,6 +135,15 @@ table.hist td { padding: 6px 4px; border-bottom: 1px solid var(--line); }
 .b-num { fill: #e9ebee; font-size: 17px; font-weight: 700; }
 .b-target { fill: #ffd60a; fill-opacity: 0.32; stroke: #ffd60a; stroke-width: 2.2; }
 .b-heat { fill: #ff2d55; stroke: #ff2d55; stroke-width: 0.6; }
+/* scatter mode: mute the board so the dots read on red/green beds */
+.dartboard.dim .b-dark, .dartboard.dim .b-light, .dartboard.dim .b-red, .dartboard.dim .b-green { fill-opacity: 0.28; }
+.b-scatter.mono { fill: #ffd60a; }
+.b-scatter circle { stroke: none; }
+.b-scatter .b-miss { fill: #9aa0a8; }
+.b-last circle { fill: #3ea6ff; stroke: #fff; stroke-width: 3; }
+.dartboard.small .b-last circle { stroke-width: 4.5; }
+@keyframes lastpulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.35); } }
+.b-last circle { animation: lastpulse 1.4s ease-in-out 3; }
 .b-dart circle { fill: #3ea6ff; stroke: #fff; stroke-width: 2.5; }
 .b-dart text { fill: #fff; font-size: 11px; font-weight: 800; }
 .dartboard.small .b-dart circle { stroke-width: 2; }

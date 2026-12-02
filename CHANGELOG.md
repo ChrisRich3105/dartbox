@@ -5,12 +5,16 @@ All notable changes. The section of a version is used as its GitHub release note
 
 Format: `## vX.Y.Z – YYYY-MM-DD`, newest first.
 
-## v1.4.0 – 2026-11-30
+## v1.4.0 – 2026-12-02
 
-Install a Dartbox without typing a single command.
+Install a Dartbox without typing a single command – plus team play, new games and a hit map that shows where your darts really landed.
 
 - **Ready-made installer image:** every release now includes `dartbox-<version>-amd64.iso`. Write it to a USB stick, boot the PC from it and choose *Install Dartbox*: Debian and Dartbox install themselves (the first internal disk is erased), and the first start finishes the setup on its own. The box then updates itself as usual. Autodarts still has to be signed in once, as before.
 - The start password of the image (`darts` / `dartbox`) must be changed at the first login.
+- **Teams in X01 and Cricket:** choose 2, 3 or 4 teams. Players are dealt into teams in the order of the line-up and team mates take turns visit by visit. The scoreboard shows who is up next, and averages, checkouts and statistics still count for each player.
+- **New games:** *Golf* (9 or 18 holes, fewest strokes wins), *Scram* (for two: one closes numbers, the other scores, then swap) and *Nine Lives* (Around the Clock with lives – miss your number three times in a visit and lose one).
+- **New training:** the *121 checkout ladder* (every finish makes the next one a point higher – how high can you climb?) and the *JDC Challenge* (Shanghai 10–15, every double, Shanghai 15–20, up to 3380 points).
+- **See where your darts really land:** the statistics show one dot per dart at the spot the board saw, so your grouping becomes visible – and with enough darts it turns into a heat map. Darts typed in by hand sit at a random spot in the field they hit. The board during a game shows the darts of a visit where they are, and the results mark the last dart thrown.
 
 ## v1.3.4 – 2026-11-26
 

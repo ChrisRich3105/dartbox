@@ -98,3 +98,31 @@ export function shuffle(a) {
   }
   return a;
 }
+
+// ------------------------------------------------------------ where a dart landed
+// Board positions are in mm from the bull, x right, y DOWN (as drawn in the SVG board).
+const RING_ORDER = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5];
+
+/** bed at a board position, as a hit-map key: 'T20', 'S5', 'D3', '25', 'Bull' or 'Miss' */
+export function bedAt(x, y) {
+  const r = Math.hypot(x, y);
+  if (r <= 6.35) return 'Bull';
+  if (r <= 15.9) return '25';
+  if (r > 170) return 'Miss';
+  const a = ((((Math.atan2(y, x) * 180) / Math.PI + 99) % 360) + 360) % 360;
+  return (r >= 99 && r <= 107 ? 'T' : r >= 162 ? 'D' : 'S') + RING_ORDER[Math.floor(a / 18) % 20];
+}
+
+/**
+ * Autodarts board coordinates -> board position in mm (or null). The board manager reports
+ * x/y normalised to the outer edge of the double ring (1 = 170 mm), y up.
+ */
+export function boardPos(d) {
+  if (!d || !Number.isFinite(d.x) || !Number.isFinite(d.y)) return null;
+  return [Math.round(d.x * 170 * 2) / 2, Math.round(-d.y * 170 * 2) / 2];    // 0.5 mm is plenty
+}
+
+/** true if (x, y) lies in bed `key`, allowing 1.5 mm for darts right on a wire */
+export function posFits(x, y, key) {
+  return [[0, 0], [1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]].some(([dx, dy]) => bedAt(x + dx, y + dy) === key);
+}

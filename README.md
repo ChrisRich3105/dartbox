@@ -40,7 +40,7 @@
 | | |
 |---|---|
 | **Hub** – `http://dartbox.local/` | One page for everything: open Autodarts, the board manager or the local playroom, control what the box's screen shows from your phone, WiFi setup, updates. |
-| **Local playroom** – `http://dartbox.local:8081/` | X01, Cricket, Around the Clock, Shanghai, Killer, Halve-It, Count Up, Baseball, Gotcha + training (Bob's 27, doubles, checkouts, target practice, …) with per-player statistics. Works offline. |
+| **Local playroom** – `http://dartbox.local:8081/` | X01, Cricket (both also in teams), Around the Clock, Shanghai, Killer, Halve-It, Count Up, Baseball, Gotcha, Golf, Scram, Nine Lives + training (Bob's 27, doubles, checkouts, target practice, …) with per-player statistics. Works offline. |
 | **WiFi setup hotspot** | No known network? The box opens `Dartbox-xxxx`; your phone shows the setup page automatically. |
 | **Kiosk mode** | With a monitor: fullscreen browser, no desktop, a 🎯 button to get back to the hub. |
 | **Reset without keyboard** | Power button 3× = setup mode, 5× = forget all WiFi, or a USB stick. |
@@ -191,8 +191,8 @@ On the box's own screen, every page has a small **🎯** button bottom-left that
 
 | Game | Options |
 |---|---|
-| X01 | 101 – 1001 · straight / double / master in · double / straight / master out · legs and sets · round limit · checkout suggestions |
-| Cricket | standard / cut-throat / no-score · 15–20 + Bull, Tactics (10–20 + Bull) or 6 random numbers · legs/sets · round limit |
+| X01 | 101 – 1001 · straight / double / master in · double / straight / master out · legs and sets · round limit · checkout suggestions · teams |
+| Cricket | standard / cut-throat / no-score · 15–20 + Bull, Tactics (10–20 + Bull) or 6 random numbers · legs/sets · round limit · teams |
 | Around the Clock | 1→20, 20→1 or random · any / singles / doubles / trebles · doubles/trebles skip ahead · finish on bull |
 | Shanghai | 7, 10 or 20 rounds · Shanghai = instant win or just points |
 | Killer | 1/3/5/7 lives · doubles only or whole number · self-hit costs a life or not |
@@ -200,8 +200,13 @@ On the box's own screen, every page has a small **🎯** button bottom-left that
 | Count Up | 5–20 rounds |
 | Baseball | 9 innings · extra innings on a tie · optional bull runs |
 | Gotcha | 201 / 301 / 501 |
+| Golf | 9 or 18 holes · last dart or best of three counts |
+| Scram | 2 players, stopper and scorer swap after one inning · with or without bull · legs |
+| Nine Lives | Around the Clock with 3 / 5 / 9 lives · finish on bull · legs |
 
-**Training** (1–4 players, everything goes into the statistics): Solo X01, Bob's 27, Doubles practice (hit rate per double), Checkout practice (random finishes from a range, 3/6/9 darts), Target practice (T20, T19, bull, … – hit % and points per visit), Around the Clock (darts needed).
+**Teams** (X01, Cricket): 2–4 teams. Players are dealt into teams in the order of the line-up and throw in that order, so team mates alternate visit by visit. Scores are shared; averages, checkouts and the hit map stay per person.
+
+**Training** (1–4 players, everything goes into the statistics): Solo X01, Bob's 27, Doubles practice (hit rate per double), Checkout practice (random finishes from a range, 3/6/9 darts), Target practice (T20, T19, bull, … – hit % and points per visit), 121 checkout ladder (one higher after every finish, back down after a miss), Around the Clock (darts needed), JDC Challenge (Shanghai 10–15, every double, Shanghai 15–20 – max. 3380).
 
 **Players** – every name entered is remembered and offered as one-tap chips (most recently used first); line-up and settings are remembered per game.
 

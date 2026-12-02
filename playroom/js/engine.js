@@ -17,10 +17,16 @@
 //   traceValue(i)          optional: number charted after every visit (remaining, score, …)
 //   callTurn(i)            optional: what the caller says when player i steps up
 //
+// Teams (games with static teams = true and cfg.teams >= 2): s.players are the sides, in
+// throwing order, each with members (indexes into s.people). The members of a side take
+// turns visit by visit. Per-person data (s.ps, s.hist) is indexed by person, everything
+// else (scores, legs, turn order, trace) by side. Use ps(i) for the stats of whoever is
+// throwing for side i, sideStats(i) for the side's totals. Without teams people = players.
+//
 // Events: every action appends {type, …} to game.events (not part of the saved state). The UI
 // turns them into sounds, effects and caller lines: dart, turn, hit, bust, score, 180, checkout,
 // leg, match, plus game specific ones (shanghai, whitehorse, killer, out, halved, gotcha, fail).
-import { MISS } from './darts.js';
+import { MISS, posFits } from './darts.js';
 
 export function defaultsOf(settings) {
   const o = {};
@@ -35,6 +41,7 @@ export class Game {
   static minPlayers = 1;
   static maxPlayers = 8;
   static training = false;
+  static teams = false;
 
   constructor(cfg = {}, players = [], restore = null) {
     this.cfg = { ...defaultsOf(this.constructor.settings), ...cfg };
@@ -43,14 +50,17 @@ export class Game {
     if (restore) {
       this.s = restore.s;
       this.undoStack = restore.undo || [];
-      const n = this.s.players.length;
-      this.s.hist = this.s.hist || Array.from({ length: n }, () => ({}));
+      const n = this.s.players.length, np = (this.s.people || this.s.players).length;
+      this.s.hist = this.s.hist || Array.from({ length: np }, () => ({}));
+      this.s.pos = this.s.pos || Array.from({ length: np }, () => []);
       this.s.trace = this.s.trace || Array.from({ length: n }, () => []);
       return;
     }
-    const n = players.length;
+    const { sides, people } = Game.makeSides(players, this.constructor.teams ? +this.cfg.teams || 0 : 0);
+    const n = sides.length;
     this.s = {
-      players: players.map((p) => ({ id: p.id, name: p.name })),
+      players: sides,
+      ...(people ? { people, up: sides.map(() => 0) } : {}),
       cur: 0, legStarter: 0,
       visit: [], visitClosed: false, visitCommitted: false, visitNo: 0, visitOwner: 0,
       leg: 1, set: 1, legsWon: Array(n).fill(0), setsWon: Array(n).fill(0),
@@ -58,14 +68,32 @@ export class Game {
       out: Array(n).fill(false),
       msg: null,
       g: {},                                     // game specific state
-      ps: players.map(() => this.initStats()),
-      hist: players.map(() => ({})),             // where the darts landed: {'T20': 5, '1': 2, …}
+      ps: (people || sides).map(() => this.initStats()),
+      hist: (people || sides).map(() => ({})),    // where the darts landed: {'T20': 5, '1': 2, …}
+      pos: (people || sides).map(() => []),       // exact spots the board saw: [[x, y, key], …] in mm
       trace: players.map(() => []),              // traceValue after every visit (this leg)
     };
     this.initMatch();
     this.initLeg();
     this.resetTrace();
     this.beginVisit();
+  }
+
+  /**
+   * players -> sides. teams < 2: every player is a side (people = null). Otherwise player k
+   * plays for team p.team (or k % teams, so the setup list order is the throwing order);
+   * sides are ordered by team number, members keep their list order.
+   */
+  static makeSides(players, teams) {
+    const plain = players.map((p) => ({ id: p.id, name: p.name }));
+    if (teams < 2 || players.length < 2) return { sides: plain, people: null };
+    const tix = players.map((p, k) => (Number.isInteger(p.team) ? p.team : k % teams));
+    const people = plain.map((p, k) => ({ ...p, team: tix[k] }));
+    const sides = [...new Set(tix)].sort((a, b) => a - b).map((tm) => {
+      const members = tix.map((x, k) => (x === tm ? k : -1)).filter((k) => k >= 0);
+      return { id: 'team:' + members.map((k) => people[k].id).join('+'), name: members.map((k) => people[k].name).join(' & '), team: tm, members };
+    });
+    return { sides, people };
   }
 
   // ------------------------------------------------------------ hooks (defaults)
@@ -118,7 +146,7 @@ export class Game {
       name: this.name(i), big, sub,
       active: i === s.cur && !s.matchOver && s.legWinner === null,
       out: s.out[i], legs: s.legsWon[i], sets: s.setsWon[i],
-      winner: s.legWinner === i, ...extra,
+      winner: s.legWinner === i, up: s.people ? this.throwerName(i) : '', ...extra,
     };
   }
 
@@ -127,6 +155,27 @@ export class Game {
   get cur() { return this.s.cur; }
   get g() { return this.s.g; }
   name(i) { return this.s.players[i].name; }
+  get people() { return this.s.people || this.s.players; }
+  get teamMode() { return !!this.s.people; }
+  /** person index throwing for side i right now */
+  thrower(i = this.s.cur) { return this.s.people ? this.s.players[i].members[this.s.up[i]] : i; }
+  throwerName(i = this.s.cur) { return this.people[this.thrower(i)].name; }
+  /** side of person k */
+  sideOf(k) { return this.s.people ? this.s.players.findIndex((p) => p.members.includes(k)) : k; }
+  /** stats of whoever throws for side i */
+  ps(i) { return this.s.ps[this.thrower(i)]; }
+  /** stats of side i: numbers summed over its members */
+  sideStats(i) {
+    if (!this.s.people) return this.s.ps[i];
+    const out = {};
+    for (const k of this.s.players[i].members) {
+      for (const [key, v] of Object.entries(this.s.ps[k])) {
+        if (typeof v === 'number') out[key] = (out[key] || 0) + v;
+        else if (!(key in out)) out[key] = v;
+      }
+    }
+    return out;
+  }
   legsToWin() { return +this.cfg.legs || 1; }
   setsToWin() { return +this.cfg.sets || 1; }
   msg(text, kind = 'info') { this.s.msg = { text, kind, t: Date.now() }; }
@@ -167,10 +216,18 @@ export class Game {
     this.pushUndo();
     const s = this.s;
     s.msg = null;
-    d = d && d.m ? { n: d.n, m: d.m } : { ...MISS };
+    const key = Game.histKey(d);
+    // keep the spot only if it lies in the bed that was scored (a typed-in or corrected dart has none)
+    const exact = !!d && Number.isFinite(d.x) && Number.isFinite(d.y) && posFits(d.x, d.y, key);
+    const at = exact ? { x: d.x, y: d.y } : {};
+    d = d && d.m ? { n: d.n, m: d.m, ...at } : { ...MISS, ...at };   // the spot travels with the dart (corrections replay it)
     s.visit.push(d);
-    const h = s.hist[s.cur], key = Game.histKey(d);
+    const who = this.thrower(s.cur), h = s.hist[who];
     h[key] = (h[key] || 0) + 1;
+    if (exact) s.pos[who].push([at.x, at.y, key]);
+    // the dot for this dart: its exact spot, or random dot k among this bed's darts without one
+    const placed = s.pos[who].filter((p) => p[2] === key).length;
+    s.lastDart = exact ? { i: who, key, x: at.x, y: at.y } : { i: who, key, k: h[key] - 1 - placed };
     this.emit('dart', { d, i: s.cur, k: s.visit.length });
     this.onDart(d, s.cur);
     if (s.legWinner === null && !s.visitClosed && s.visit.length >= this.dartsPerVisit) s.visitClosed = true;
@@ -183,11 +240,13 @@ export class Game {
     if (s.matchOver) return false;
     this.pushUndo();
     if (s.legWinner !== null) { this.startNextLeg(); return true; }
-    // darts not thrown / not detected count as misses
+    // darts not thrown / not detected count as misses (games can tell them apart by this.padding)
+    this.padding = true;
     while (!s.visitClosed && s.legWinner === null && s.visit.length < this.dartsPerVisit) {
       s.visit.push({ ...MISS });
       this.onDart({ ...MISS }, s.cur);
     }
+    this.padding = false;
     if (s.legWinner === null) this.endVisit();
     return true;
   }
@@ -236,7 +295,7 @@ export class Game {
     s.visitCommitted = false;
     s.visitOwner = s.cur;
     this.onVisitStart(s.cur);
-    this.emit('turn', { i: s.cur, call: this.callTurn(s.cur) });
+    this.emit('turn', { i: s.cur, who: this.throwerName(s.cur), call: this.callTurn(s.cur) });
   }
 
   /** Game logic ends the visit early (bust, player eliminated, ...) */
@@ -248,9 +307,11 @@ export class Game {
   commitVisit() {
     if (this.s.visitCommitted) return;
     this.s.visitCommitted = true;
-    this.onVisitEnd(this.s.visitOwner);
-    const v = this.traceValue(this.s.visitOwner);
-    if (v !== null && v !== undefined) this.s.trace[this.s.visitOwner].push(v);
+    const o = this.s.visitOwner;
+    this.onVisitEnd(o);
+    const v = this.traceValue(o);
+    if (v !== null && v !== undefined) this.s.trace[o].push(v);
+    if (this.s.people) this.s.up[o] = (this.s.up[o] + 1) % this.s.players[o].members.length;   // next team mate
   }
 
   endVisit() {

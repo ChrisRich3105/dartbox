@@ -1,14 +1,15 @@
 // Engine tests – run in a browser: import('/test/engine.test.js').then(m => m.run())
-import { parse, checkout, label } from '../js/darts.js';
-import { X01, Cricket, AroundTheClock, Shanghai, Killer, HalveIt, CountUp, Baseball, Gotcha } from '../js/games.js';
-import { Bobs27, Doubles, CheckoutPractice, TargetPractice, AtcTraining, X01Training } from '../js/training.js';
+import { parse, checkout, label, bedAt as bedAtMM, boardPos, posFits } from '../js/darts.js';
+import { X01, Cricket, AroundTheClock, Shanghai, Killer, HalveIt, CountUp, Baseball, Gotcha, Golf, Scram, NineLives } from '../js/games.js';
+import { Bobs27, Doubles, CheckoutPractice, TargetPractice, AtcTraining, X01Training, Ladder121, JdcChallenge } from '../js/training.js';
 import { playerStats } from '../js/stats.js';
+import { boardSVG } from '../js/dartboard.js';
 
 const P = (...names) => names.map((n, i) => ({ id: 'p' + i, name: n }));
 const results = [];
 function eq(name, got, want) {
   const ok = JSON.stringify(got) === JSON.stringify(want);
-  results.push({ name, ok, got, want });
+  results.push({ name, ok, got: got === undefined ? got : JSON.parse(JSON.stringify(got)), want });   // snapshot: games mutate their arrays
 }
 function throwAll(g, darts) { for (const d of darts.split(/\s+/).filter(Boolean)) { if (d === '|') g.next(); else g.dart(parse(d)); } }
 const route = (r, n = 3, o = 'double') => { const c = checkout(r, n, o); return c ? c.map(label).join(' ') : null; };
@@ -315,6 +316,175 @@ export function run() {
   const st = playerStats([rec, { ...rec, ts: 2 }], 'p0');
   eq('stats groups', st.map((x) => [x.stype, x.count, x.wins]), [['x01', 2, 2]]);
   eq('stats avg card', st[0].cards[0], ['3-dart average', 101]);
+
+  // ---------------- board scatter (one dot per dart, inside the bed it hit)
+  const ORDER = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5];
+  const bedAt = (x, y) => {
+    const r = Math.hypot(x, y);
+    if (r <= 6.35) return 'Bull'; if (r <= 15.9) return '25'; if (r > 170) return 'Miss';
+    const a = (((Math.atan2(y, x) * 180) / Math.PI + 99) % 360 + 360) % 360;
+    return (r >= 99 && r <= 107 ? 'T' : r >= 162 ? 'D' : 'S') + ORDER[Math.floor(a / 18)];
+  };
+  const dots = (svg) => [...svg.matchAll(/<g[^>]*><title>([^:]+):[^<]*<\/title>((?:<circle[^>]*>)*)<\/g>/g)]
+    .flatMap(([, key, cs]) => [...cs.matchAll(/cx="([-\d.]+)" cy="([-\d.]+)"/g)].map(([, x, y]) => [key, bedAt(+x, +y)]));
+  const scat = { T20: 7, S20: 9, D16: 3, Bull: 2, 25: 4, S3: 5, Miss: 6 };
+  const sd = dots(boardSVG({ scatter: scat, scatterMode: 'density' }));
+  eq('scatter: one dot per dart, misses left out', sd.length, 30);
+  eq('scatter: every dot inside its bed', sd.filter(([k, b]) => (/^\d/.test(k) && k !== '25' ? 'S' + k : k) !== b), []);
+  eq('scatter: same dots on every render', boardSVG({ scatter: scat }), boardSVG({ scatter: scat }));
+  eq('scatter: capped for big histories', dots(boardSVG({ scatter: { T20: 20000, S1: 10000 } })).length, 2500);
+  eq('scatter: nothing to draw without darts', /b-scatter/.test(boardSVG({ scatter: { Miss: 3 } })), false);
+
+  // ---------------- last dart marker
+  const ld = new X01({ start: 101 }, P('A', 'B'));
+  throwAll(ld, 'T20 S1 T20 | S5 S5 S5 | S1 D20');
+  eq('last dart recorded with its dot index', ld.s.lastDart, { i: 0, key: 'D20', k: 0 });
+  const lm = new X01({ start: 501 }, P('A'));
+  throwAll(lm, 'T20 T20');
+  eq('last dart: second dart in T20 is dot 1', lm.s.lastDart, { i: 0, key: 'T20', k: 1 });
+  lm.undo();
+  eq('last dart follows undo', lm.s.lastDart, { i: 0, key: 'T20', k: 0 });
+  const msvg = boardSVG({ scatter: { T20: 3, S1: 2 }, mark: { key: 'T20', k: 2 }, small: true });
+  const mpos = (msvg.match(/class="b-last" transform="translate\(([-\d.]+) ([-\d.]+)\)"/) || []).slice(1).map(Number);
+  const t20 = [...msvg.matchAll(/cx="([-\d.]+)" cy="([-\d.]+)"/g)].map(([, x, y]) => [+x, +y]);
+  eq('marker sits on that dart\'s dot', t20.some(([x, y]) => x === mpos[0] && y === mpos[1]), true);
+  eq('marker inside its bed', bedAt(...mpos), 'T20');
+  eq('no marker for a miss', /b-last/.test(boardSVG({ scatter: { T20: 1 }, mark: { key: 'Miss', k: 0 } })), false);
+
+  // ---------------- teams (X01, Cricket)
+  const tx = new X01({ start: 301, teams: 2 }, P('A', 'B', 'C', 'D'));
+  eq('teams: dealt in list order', tx.s.players.map((p) => p.name), ['A & C', 'B & D']);
+  const order = [];
+  for (let k = 0; k < 5; k++) { order.push(tx.throwerName()); throwAll(tx, 'S20 S20 S20 |'); }
+  eq('teams: team mates alternate', order, ['A', 'B', 'C', 'D', 'A']);
+  eq('teams: one score per side', tx.g.rem, [301 - 180, 301 - 120]);
+  eq('teams: stats per person', tx.s.ps.map((p) => p.points), [120, 60, 60, 60]);
+  eq('teams: side stats are summed', tx.sideStats(0).points, 180);
+  eq('teams: darts land on the thrower', [tx.s.hist[0].S20, tx.s.hist[2].S20], [6, 3]);
+  eq('teams: caller names the thrower', tx.callTurn(1), '');
+  const tx2 = new X01({ start: 101, teams: 2 }, P('A', 'B', 'C', 'D'));
+  throwAll(tx2, 'T20 S1 | S1 | S20 D10');                      // A 61, B 1, C checks out 40
+  eq('teams: checkout by a team mate wins for the side', [tx2.s.winner, tx2.s.ps.map((p) => p.legsWon)], [0, [1, 0, 1, 0]]);
+  eq('teams: no personal best leg from a team leg', tx2.summary(2).bestLeg, 0);
+  eq('teams: summary per person', [tx2.summary(2).coHits, tx2.summary(0).coHits, tx2.summary(2).team], [1, 0, true]);
+  const tx3 = new X01({ start: 501, teams: 2 }, P('A', 'B', 'C'));
+  const o3 = [];
+  for (let k = 0; k < 4; k++) { o3.push(tx3.throwerName()); tx3.next(); }
+  eq('teams: uneven teams, the single player throws every time', o3, ['A', 'B', 'C', 'B']);
+  const tx4 = new X01({ start: 101, teams: 2 }, P('A', 'B', 'C', 'D'));
+  throwAll(tx4, '| S20 S20 S1');
+  eq('teams: caller requires for the next thrower', tx4.callTurn(0), 'C, you require 101');
+  const tx5 = new X01({ start: 301, teams: 2 }, [{ id: 'a', name: 'A', team: 1 }, { id: 'b', name: 'B', team: 0 }, { id: 'c', name: 'C', team: 1 }]);
+  eq('teams: explicit teams (rematch) put team 0 first', [tx5.s.players.map((p) => p.name), tx5.throwerName()], [['B', 'A & C'], 'B']);
+  const tc = new Cricket({ teams: 2 }, P('A', 'B', 'C', 'D'));
+  throwAll(tc, 'T20 T20 | S19 | T20');
+  eq('teams cricket: marks and points shared, credited per person', [tc.g.marks[0][20], tc.g.score[0], tc.s.ps.map((p) => p.marks)], [3, 120, [6, 1, 3, 0]]);
+  const solo = new X01({ start: 301, teams: 2 }, P('A'));
+  eq('teams: one player stays solo', [solo.teamMode, solo.s.players.length], [false, 1]);
+  const tr2 = new X01Training({ teams: 2 }, P('A', 'B'));
+  eq('teams: not offered in training', [X01Training.settings.some((x) => x.key === 'teams'), tr2.teamMode], [false, false]);
+
+  // ---------------- Golf
+  const gf = new Golf({ holes: 9 }, P('A', 'B'));
+  throwAll(gf, 'D1');
+  eq('golf: double = hole in one, visit over', [gf.g.vs, gf.s.visitClosed], [1, true]);
+  throwAll(gf, '| S1 |');                                       // B keeps the single
+  eq('golf: Next keeps the last dart', gf.g.score, [1, 3]);
+  throwAll(gf, 'S2 T2 S5 |');                                   // A: last dart is a miss
+  eq('golf: last dart counts', gf.g.score[0], 6);
+  const gb = new Golf({ holes: 9, counts: 'best' }, P('A'));
+  throwAll(gb, 'T1 S1 S7 |');
+  eq('golf: best of three', gb.g.score[0], 2);
+  for (let h = 2; h <= 9; h++) throwAll(gb, `D${h}`.concat(' |'));
+  eq('golf: ends after the last hole, fewest strokes', [gb.s.matchOver, gb.g.score[0], gb.summary(0).aces, gb.summary(0).darts], [true, 10, 8, 11]);
+  const gt = new Golf({ holes: 9 }, P('A', 'B'));
+  for (let h = 1; h <= 9; h++) throwAll(gt, `S${h} | S${h} |`);
+  eq('golf: equal strokes = draw', [gt.s.matchOver, gt.s.winner], [true, null]);
+
+  // ---------------- Scram
+  const sc = new Scram({ bull: false }, P('A', 'B'));
+  throwAll(sc, 'S1 S2 S3 | T20 T1 S5');
+  eq('scram: scorer scores only on open numbers', sc.g.score, [0, 65]);
+  throwAll(sc, '| S4 S5 S6 | | S7 S8 S9 | | T10 S11 S12 | | S13 S14 S15 | | S16 S17 S18 | | S19 S20');
+  eq('scram: all closed – roles swap', [sc.g.inning, sc.g.stopper, sc.cur, sc.s.visitClosed], [2, 1, 0, true]);
+  throwAll(sc, '| T20 T20 T20 |');                              // B, the new stopper, throws next; then A scores
+  eq('scram: inning 2, B stops, A scores', [sc.cur, sc.g.closed[20], sc.g.role, sc.g.score[0]], [0, true, 'score', 0]);
+  throwAll(sc, 'T19 S1 S2 |');
+  eq('scram: inning 2 scoring', sc.g.score, [60, 65]);
+  throwAll(sc, 'S1 S2 S3 | | S4 S5 S6 | | S7 S8 S9 | | S10 S11 S12 | | S13 S14 S15 | | S16 S17 S18 | | S19');
+  eq('scram: most points after both innings wins', [sc.s.matchOver, sc.s.winner], [true, 1]);
+
+  // ---------------- Nine Lives
+  const nl = new NineLives({ lives: 3 }, P('A', 'B'));
+  throwAll(nl, 'S5 S5 S5 | S1 S2 S3 |');
+  eq('nine lives: no hit costs a life, hits advance', [nl.g.lives, nl.g.pos], [[2, 3], [0, 3]]);
+  throwAll(nl, '| S4 | | S5 | S5 S5 S5 |');
+  eq('nine lives: last one standing wins', [nl.s.out[0], nl.s.matchOver, nl.s.winner], [true, true, 1]);
+  const n2 = new NineLives({ lives: 9, bull: false }, P('A', 'B'));
+  throwAll(n2, [...Array(20).keys()].map((k) => `S${k + 1} | S${k + 1}`).join(' | '));   // both hit every time, A is ahead
+  eq('nine lives: first round the board wins', [n2.s.matchOver, n2.s.winner, n2.s.out, n2.g.lives], [true, 0, [false, false], [9, 9]]);
+
+  // ---------------- 121 ladder
+  const ld1 = new Ladder121({}, P('A'));
+  throwAll(ld1, 'T20 T11 D14');
+  eq('121: checked out -> next is 122', [ld1.g.tgt[0], ld1.s.ps[0].best, ld1.g.rem[0]], [122, 121, 122]);
+  throwAll(ld1, '| S1 S1 S1 | S1 S1 S1 | S1 S1 S1');
+  eq('121: missed -> back to the start', [ld1.g.tgt[0], ld1.s.ps[0].success, ld1.s.ps[0].attempts, ld1.s.ps[0].top], [121, 1, 2, 122]);
+  const ld2 = new Ladder121({ onFail: 'down', start: 81, limit: 3, attempts: 3 }, P('A'));
+  throwAll(ld2, 'T20 S1 D10 | S1 S1 S1 | S1 S1 S1');
+  eq('121: one down, never below the start, session ends', [ld2.s.ps[0].results, ld2.s.matchOver, ld2.summary(0).best], [[[81, 3], [82, 0], [81, 0]], true, 81]);
+  const ld3 = new Ladder121({}, P('A'));
+  throwAll(ld3, 'T20 T20 S2');
+  eq('121: bust keeps the attempt going', [ld3.g.rem[0], ld3.g.used[0], ld3.g.tgt[0]], [121, 3, 121]);
+
+  // ---------------- JDC Challenge
+  const jd = new JdcChallenge({}, P('A'));
+  throwAll(jd, 'S10 D10 T10');
+  eq('jdc: shanghai points + 100 bonus', jd.g.score[0], 160);
+  for (let n = 11; n <= 15; n++) throwAll(jd, `| S${n} D${n} T${n}`);
+  eq('jdc: part 1 maximum 1050', jd.s.ps[0].part1, 1050);
+  for (let r = 0; r < 7; r++) throwAll(jd, '| ' + [1, 2, 3].map((k) => { const x = r * 3 + k; return x > 20 ? 'Bull' : 'D' + x; }).join(' '));
+  eq('jdc: part 2: one dart per double, bull 100', [jd.s.ps[0].part2, jd.s.ps[0].doubles], [1100, 21]);
+  for (let n = 15; n <= 20; n++) throwAll(jd, `| S${n} D${n} T${n}`);
+  throwAll(jd, '|');
+  eq('jdc: perfect run is 3380 and ends the session', [jd.g.score[0], jd.s.ps[0].part3, jd.s.matchOver, jd.s.ps[0].darts], [3380, 1230, true, 57]);
+  const jd2 = new JdcChallenge({}, P('A'));
+  throwAll(jd2, 'T10 T10 T10');
+  eq('jdc: no bonus without single+double+treble', jd2.g.score[0], 90);
+  for (let r = 0; r < 6; r++) throwAll(jd2, '|');
+  throwAll(jd2, 'D2 D1');
+  eq('jdc: each dart has its own double', jd2.g.score[0], 90);
+
+  // ---------------- exact positions from the board
+  eq('board coords: 1 = 170 mm, y up -> down', boardPos({ x: 0, y: 0.606 }), [0, -103]);
+  eq('board coords: missing -> none', [boardPos({ n: 20, m: 3 }), boardPos({ x: NaN, y: 1 })], [null, null]);
+  eq('bed at position', [bedAtMM(0, -103), bedAtMM(0, -166), bedAtMM(0, -60), bedAtMM(3, 3), bedAtMM(10, 0), bedAtMM(103, 0), bedAtMM(0, 180)],
+    ['T20', 'D20', 'S20', 'Bull', '25', 'T6', 'Miss']);
+  eq('position fits its bed, wire tolerance 1.5 mm', [posFits(0, -107.8, 'T20'), posFits(0, -110, 'T20'), posFits(0, -103, 'T1')], [true, false, false]);
+  const xp = new X01({ start: 501 }, P('A'));
+  const at = (n, m, x, y) => xp.dart({ n, m, x, y });
+  at(20, 3, 2, -103);                                           // T20, fits
+  eq('exact spot stored', xp.s.pos[0], [[2, -103, 'T20']]);
+  eq('last dart marked at its exact spot', xp.s.lastDart, { i: 0, key: 'T20', x: 2, y: -103 });
+  at(20, 3, 0, -60);                                            // says T20 but the spot is in S20: dropped
+  eq('spot outside the scored bed is dropped', [xp.s.pos[0].length, xp.s.lastDart, 'x' in xp.s.visit[1]], [1, { i: 0, key: 'T20', k: 0 }, false]);
+  eq('live board: visit marker at the exact spot', /translate\(2 -103\)/.test(boardSVG({ hits: xp.s.visit })), true);
+  xp.dart({ n: 0, m: 0, x: 0, y: 190 });                        // bounce-out below the board
+  eq('misses keep their spot', xp.s.pos[0][1], [0, 190, 'Miss']);
+  xp.next();
+  xp.dart(parse('T20'));                                        // typed in: no spot, random dot 1 of T20
+  eq('typed darts get no spot', [xp.s.pos[0].length, xp.s.lastDart.k], [2, 1]);
+  xp.undo();
+  eq('undo takes the spot back too', xp.s.pos[0].length, 2);
+  const xc = new X01({ start: 501 }, P('A'));
+  xc.dart({ n: 20, m: 1, x: 0, y: -60 }); xc.dart({ n: 19, m: 3, x: -32, y: 98 }); xc.dart({ n: 5, m: 1, x: -40, y: -120 });
+  xc.correct(0, parse('T20'));                                  // first dart misread: corrected by hand
+  eq('correction: corrected dart has no spot, later darts keep theirs', xc.s.pos[0].map((p) => p[2]), ['T19', 'S5']);
+  const posSvg = boardSVG({ scatter: { T20: 3, Miss: 1 }, pos: [[2, -103, 'T20'], [0, 400, 'Miss']] });
+  eq('scatter: exact dot drawn where it landed', /cx="2" cy="-103"/.test(posSvg), true);
+  eq('scatter: 1 exact + 2 random dots in T20, 1 miss dot', ['T20', 'Miss'].map((k) => dots(posSvg).filter(([key]) => key === k).length), [3, 1]);
+  eq('scatter: miss far off the board sits on the rim', /cx="0" cy="208"/.test(posSvg), true);
+  eq('scatter: mark at an exact spot', /class="b-last" transform="translate\(2 -103\)"/.test(boardSVG({ scatter: { T20: 1 }, pos: [[2, -103, 'T20']], mark: { key: 'T20', x: 2, y: -103 } })), true);
 
   const failed = results.filter((r) => !r.ok);
   return { total: results.length, failed: failed.length, failures: failed };
