@@ -61,11 +61,11 @@ echo "==> Installing packages"
 apt_install() {
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    network-manager iw wireless-regdb python3 curl ca-certificates avahi-daemon \
+    network-manager iw wireless-regdb python3 curl ca-certificates avahi-daemon openssh-server \
     cage chromium fonts-dejavu-core xwayland dbus-user-session sudo speech-dispatcher espeak-ng pipewire pipewire-pulse pipewire-alsa wireplumber \
     firmware-iwlwifi firmware-atheros firmware-realtek 2>/dev/null \
   || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    network-manager iw wireless-regdb python3 curl ca-certificates avahi-daemon \
+    network-manager iw wireless-regdb python3 curl ca-certificates avahi-daemon openssh-server \
     cage chromium fonts-dejavu-core xwayland dbus-user-session sudo speech-dispatcher espeak-ng pipewire pipewire-pulse pipewire-alsa wireplumber
 }
 # (firmware packages need "non-free-firmware" in sources.list - second attempt skips them)

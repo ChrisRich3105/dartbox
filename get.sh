@@ -3,9 +3,8 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/ChrisRich3105/dartbox/main/get.sh | sudo bash
 #
-# Without sudo rights (Debian with a root password):
-#   curl -fsSL https://raw.githubusercontent.com/ChrisRich3105/dartbox/main/get.sh -o get.sh
-#   su - -c "bash $PWD/get.sh --user $USER"
+# Without sudo rights (Debian with a root password), as root after "su -":
+#   curl -fsSL https://raw.githubusercontent.com/ChrisRich3105/dartbox/main/get.sh | bash -s -- --user NAME
 #
 # Arguments are passed to install.sh (e.g. --user NAME, --no-autodarts, --keep-desktop).
 # DARTBOX_TAG=v1.2.0 installs a specific version, DARTBOX_REPO=owner/name a fork.
@@ -17,7 +16,7 @@ main() {
     local repo="${DARTBOX_REPO:-ChrisRich3105/dartbox}"
     local tag="${DARTBOX_TAG:-}"
     if [ "$(id -u)" -ne 0 ]; then
-        echo "Please run as root (… | sudo bash), see the comments at the top of get.sh" >&2
+        echo "Please run as root: … | sudo bash   or, with a root password: su -  then  … | bash -s -- --user $(id -un)" >&2
         exit 1
     fi
     command -v curl >/dev/null || { apt-get update && apt-get install -y curl ca-certificates; }

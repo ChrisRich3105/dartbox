@@ -107,28 +107,44 @@ Prefer to install Debian yourself? Follow the manual steps below.
 
 ### 1. Install Debian
 
-Install **Debian 12 or 13 (amd64 "netinst")**: [debian.org/download](https://www.debian.org/download).
+Install **Debian 12 or 13 (amd64 "netinst")**: [debian.org/download](https://www.debian.org/download). Boot the PC from the USB stick (**F12** at the Dell logo on the Wyse) and choose *Install* (the text installer). Most screens can keep their default; these matter:
 
-- Boot the Wyse from the USB stick (**F12** at the Dell logo for the boot menu).
-- *Software selection:* untick **Debian desktop environment** and **GNOME**; tick **SSH server** and **standard system utilities**. (If a desktop gets installed anyway, Dartbox switches its autostart off.)
-- Create a normal user (e.g. `darts`). Set up WiFi if you like – it is taken over automatically.
+| Installer screen | Choose |
+|---|---|
+| *Root password* | **Leave it empty** (press Enter twice). Your own user then gets `sudo` rights, which makes every later step simpler. If you do set one, use path B in step 2. |
+| *Full name / username / password* | Your user, e.g. `darts`, and a password you remember. |
+| *Configure the network* | Plug in the cable if you can. WiFi set up here is taken over by Dartbox. |
+| *Software selection* | **Untick** *Debian desktop environment* and *GNOME*. **Tick** *SSH server* and *standard system utilities*. |
+
+Forgot *SSH server*? No problem: Dartbox installs it in step 2. Until then, work directly on the box (keyboard and monitor).
 
 ### 2. Install Dartbox
 
-Log in on the box (or via `ssh <user>@<ip-of-the-box>`) and run **one** of these:
+Log in on the box as your user (or from another computer: `ssh darts@<ip-of-the-box>`; `hostname -I` on the box shows its IP). A minimal Debian has no `curl` yet, so install that first.
+
+**Not sure which path?** Type `sudo true`. Asks for your password and returns without an error → path A. Says *not in the sudoers file* → path B.
+
+**A – your user has sudo** (root password left empty):
 
 ```bash
-# your user may use sudo:
+sudo apt install -y curl
 curl -fsSL https://raw.githubusercontent.com/ChrisRich3105/dartbox/main/get.sh | sudo bash
-
-# Debian with a root password (no sudo yet):
-curl -fsSL https://raw.githubusercontent.com/ChrisRich3105/dartbox/main/get.sh -o get.sh
-su - -c "bash $PWD/get.sh --user $USER"
 ```
 
-This downloads the newest release and installs:
-the hub, playroom, WiFi manager, kiosk, power-button handler, update service, the packages they need (Chromium, cage, NetworkManager, …) **and the Autodarts board client** for your user.
-It also adds your user to the `sudo` group, sets the hostname to `dartbox` and switches off a desktop's autostart.
+**B – Debian with a root password:** become root with `su -` (it asks for the **root** password), install as root and name your user with `--user`:
+
+```bash
+su -
+apt install -y curl
+curl -fsSL https://raw.githubusercontent.com/ChrisRich3105/dartbox/main/get.sh | bash -s -- --user darts
+exit
+```
+
+(Replace `darts` with your username.) Afterwards your user has `sudo` too – log out and in again once.
+
+This takes 10–20 minutes, downloads the newest release and installs:
+the hub, playroom, WiFi manager, kiosk, power-button handler, update service, the SSH server, the packages they need (Chromium, cage, NetworkManager, …) **and the Autodarts board client** for your user.
+It also adds your user to the `sudo` group, sets the hostname to `dartbox` and switches off a desktop's autostart. At the end it lists what is left to do.
 
 <details><summary>Installer options / installing from a downloaded copy</summary>
 
@@ -317,7 +333,9 @@ Your data: `/var/lib/dartbox/playroom/` (players and statistics) – back it up 
 | Problem | Fix |
 |---|---|
 | Installer image stops at *Configure the network* with "Invalid passphrase" | No cable link was found, so the installer tried the WiFi card without a password. Plug the cable in (check the router end and the port LEDs) and start again, or build the image with `--wifi-ssid` / `--wifi-password`. |
-| `»user« ist nicht in der sudoers-Datei` / *not in the sudoers file* | Use the `su - -c "…"` variant of the command (root password). After the first install your user is in the `sudo` group (log out and in again). |
+| `curl: command not found` / `Kommando nicht gefunden` | A minimal Debian has no curl: `sudo apt install -y curl` (path A) or as root `apt install -y curl` (path B), see [2. Install Dartbox](#2-install-dartbox). |
+| `»user« ist nicht in der sudoers-Datei` / *not in the sudoers file* | Debian was installed with a root password: use path B (`su -`, root password). After the Dartbox install your user is in the `sudo` group (log out and in again). |
+| `ssh: connect to host … Connection refused` | *SSH server* wasn't ticked when Debian was installed. On the box: `su -c "apt install -y openssh-server"` (or with `sudo`) – or simply install Dartbox, which adds it. |
 | `useradd: command not found` with `su -c` | Use `su - -c` (with the dash) – it loads root's full PATH. |
 | Board manager `:3180` refuses the connection | The Autodarts service isn't installed or running: log in as your user, run `autodarts`, install the service in its **Service** section (in the terminal screen, not the web page). Check with `systemctl --user status autodarts`. |
 | `autodarts` exits immediately without output | It needs a real terminal: use `ssh -t …` or log in directly on the box. Try `autodarts --help`. |

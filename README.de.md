@@ -29,17 +29,28 @@ Die Box hat den Benutzer `darts` mit dem Startpasswort `dartbox` (beim ersten Lo
 
 **Oder manuell:**
 
-1. **Debian 12 oder 13 (amd64, „netinst“)** installieren. Bei der Softwareauswahl **keine** Desktop-Umgebung, nur *SSH-Server* und *Standard-Systemwerkzeuge*.
-2. Auf der Box (oder per `ssh benutzer@ip-der-box`):
-   ```bash
-   # wenn dein Benutzer sudo darf:
-   curl -fsSL https://raw.githubusercontent.com/ChrisRich3105/dartbox/main/get.sh | sudo bash
+1. **Debian 12 oder 13 (amd64, „netinst“)** installieren. Wichtig im Installer:
+   - *Root-Passwort*: **leer lassen** (zweimal Enter). Dann darf dein Benutzer `sudo` – das macht alles Weitere einfacher. Wer eines setzt, nimmt unten Weg B.
+   - *Benutzer*: z. B. `darts`.
+   - *Softwareauswahl*: *Debian desktop environment* und *GNOME* **abwählen**, *SSH-Server* und *Standard-Systemwerkzeuge* **anwählen**. SSH vergessen? Kein Problem, Dartbox installiert es in Schritt 2 mit – bis dahin direkt an der Box arbeiten.
+2. An der Box als dein Benutzer anmelden (oder per `ssh darts@ip-der-box`; die IP zeigt `hostname -I`). Ein minimales Debian hat noch kein `curl`, das kommt zuerst.
+   Unsicher, welcher Weg? `sudo true` eingeben: klappt es → Weg A, meldet es „nicht in der sudoers-Datei“ → Weg B.
 
-   # sonst (Debian mit root-Passwort):
-   curl -fsSL https://raw.githubusercontent.com/ChrisRich3105/dartbox/main/get.sh -o get.sh
-   su - -c "bash $PWD/get.sh --user $USER"
+   **A – dein Benutzer darf sudo** (Root-Passwort leer gelassen):
+   ```bash
+   sudo apt install -y curl
+   curl -fsSL https://raw.githubusercontent.com/ChrisRich3105/dartbox/main/get.sh | sudo bash
    ```
-   Das installiert alles – auch den Autodarts-Client und die Caller-Stimmen.
+   **B – Debian mit Root-Passwort:** mit `su -` root werden (fragt das **Root**-Passwort), als root installieren und deinen Benutzer mit `--user` angeben:
+   ```bash
+   su -
+   apt install -y curl
+   curl -fsSL https://raw.githubusercontent.com/ChrisRich3105/dartbox/main/get.sh | bash -s -- --user darts
+   exit
+   ```
+   (`darts` durch deinen Benutzernamen ersetzen.) Danach darf auch dein Benutzer `sudo` – einmal ab- und wieder anmelden.
+
+   Das dauert 10–20 Minuten und installiert alles – auch SSH-Server, Autodarts-Client und Caller-Stimmen. Am Ende steht, was noch zu tun ist.
 3. **Autodarts einmalig verbinden:** ab- und wieder anmelden, dann `autodarts` starten – es öffnet eine Textoberfläche im Terminal (nicht die Webseite) –, dort anmelden/Board verknüpfen und im Bereich **Service** den Dienst installieren.
 4. `sudo reboot`
 
@@ -63,7 +74,9 @@ Neue Versionen erscheinen im Hub unter **System** mit den Neuigkeiten. **Update*
 
 | Problem | Lösung |
 |---|---|
-| „nicht in der sudoers-Datei“ | Die `su - -c "…"`-Variante nehmen (root-Passwort). Nach der Installation darf dein Benutzer sudo (neu anmelden). |
+| `curl: Kommando nicht gefunden` | Minimales Debian ohne curl: `sudo apt install -y curl` (Weg A) bzw. als root `apt install -y curl` (Weg B). |
+| „nicht in der sudoers-Datei“ | Debian wurde mit Root-Passwort installiert: Weg B nehmen (`su -`, Root-Passwort). Nach der Dartbox-Installation darf dein Benutzer sudo (neu anmelden). |
+| `ssh: … Connection refused` | Bei der Debian-Installation fehlte *SSH-Server*. An der Box: `su -c "apt install -y openssh-server"` (oder mit `sudo`) – oder einfach Dartbox installieren, das bringt ihn mit. |
 | Board Manager `:3180` nicht erreichbar | Autodarts-Dienst fehlt: `autodarts` starten → in der Terminal-Oberfläche **Service** → installieren. |
 | Board hängt beim Darts-Ziehen / muss kalibriert werden | Im Playroom den Board-Chip antippen → **Zurücksetzen** bzw. **Kalibrieren** (vorher Darts ziehen). |
 | `dartbox.local` geht nicht | IP-Adresse nehmen, oder mit Schrägstrich tippen: `dartbox.local/`. Bei einer FRITZ!Box klappt meist auch `http://dartbox/`. |
