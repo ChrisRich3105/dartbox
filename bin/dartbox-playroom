@@ -13,6 +13,10 @@ Serves the playroom web app and a small JSON API:
   POST   /api/history        {...}       store a finished game
   DELETE /api/history/<id>               delete one record
 
+  GET    /api/league                     league seasons [{id, name, start, end}] (the table is computed from the history)
+  POST   /api/league/season  {name}      end the current season now and start a new one (ranking reset)
+  PUT    /api/league/season/<id> {name}  rename a season
+
   GET    /api/active                     running game (for resume / remote keypad)
   PUT    /api/active         {...}       host saves the running game
   DELETE /api/active                     game finished / abandoned
@@ -213,6 +217,7 @@ PORT = int(os.environ.get("DARTBOX_PLAYROOM_PORT", "8081"))
 PLAYERS = os.path.join(DATA, "players.json")
 HISTORY = os.path.join(DATA, "history.jsonl")
 ACTIVE = os.path.join(DATA, "active.json")
+LEAGUE = os.path.join(DATA, "league.json")
 
 LOCK = threading.Lock()
 INPUT = {"seq": 0, "items": []}          # remote keypad queue (in memory)
@@ -262,6 +267,18 @@ def write_history(records):
         for r in records:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
     os.replace(tmp, HISTORY)
+
+
+def league_seasons():
+    """Season list; the first season starts at 0 so every league game played before counts."""
+    data = read_json(LEAGUE, None)
+    if not isinstance(data, dict) or not data.get("seasons"):
+        data = {"seasons": [{"id": "s1", "name": "", "start": 0, "end": None}]}
+    return data
+
+
+def season_name(data):
+    return " ".join(str(data.get("name", "")).split())[:40]
 
 
 # ------------------------------------------------------------------ board manager
@@ -470,6 +487,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, recs)
         if what == "active":
             return self.send(200, read_json(ACTIVE, None))
+        if what == "league":
+            return self.send(200, league_seasons())
         if what == "input":
             since = int(q.get("since", "0") or 0)
             with LOCK:
@@ -550,6 +569,17 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK, open(HISTORY, "a", encoding="utf-8") as f:
                 f.write(json.dumps(data, ensure_ascii=False) + "\n")
             return self.send(200, {"ok": True, "id": data["id"]})
+        if what == "league" and sub == "season":
+            with LOCK:
+                lg = league_seasons()
+                now = time.time()
+                for se in lg["seasons"]:
+                    if not se.get("end"):
+                        se["end"] = now
+                lg["seasons"].append({"id": "s%d" % (len(lg["seasons"]) + 1), "name": season_name(data),
+                                      "start": now, "end": None})
+                write_json(LEAGUE, lg)
+            return self.send(200, lg)
         if what == "input":
             with LOCK:
                 INPUT["seq"] += 1
@@ -582,6 +612,14 @@ class Handler(BaseHTTPRequestHandler):
                         p["name"] = name
                 write_json(PLAYERS, players)
             return self.send(200, {"ok": True})
+        if what == "league" and len(parts) > 3 and parts[2] == "season":
+            with LOCK:
+                lg = league_seasons()
+                for se in lg["seasons"]:
+                    if se["id"] == parts[3]:
+                        se["name"] = season_name(data)
+                write_json(LEAGUE, lg)
+            return self.send(200, lg)
         if what == "active":
             with LOCK:
                 write_json(ACTIVE, data)

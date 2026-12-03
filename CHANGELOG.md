@@ -5,6 +5,17 @@ All notable changes. The section of a version is used as its GitHub release note
 
 Format: `## vX.Y.Z – YYYY-MM-DD`, newest first.
 
+## v1.5.0 – 2026-12-03
+
+An office league for the dartboard.
+
+- **League table with Elo ratings** (🏅 *League* in the playroom menu): X01 and Cricket games marked as *League game* – singles or doubles – move the players' ratings. Beating a stronger side earns more than beating a weaker one. Everyone starts at 1000; new players are marked *new* for their first five games.
+- **Fair teams from the table:** tap who is at the board. With four players the league sets **1st & 4th against 2nd & 3rd**, shows the win chance and what everyone can win or lose, and opens the game ready to play. With more than four, whoever played least today plays next.
+- **More than a table:** form and winning streaks, a rating chart for the season, best duos, head-to-head rivalries, and a monthly view with *Player of the month*, best average, most 180s, highest checkout and more.
+- **Seasons:** *Start a new season* resets the ranking. Old seasons and their champions stay viewable, and all games stay in the statistics.
+- After a league game, the results show each player's rating change and new place.
+- Installer image: it no longer stops at the network setup with "Invalid passphrase" when no cable is plugged in, and WiFi can be set when building the image (`--wifi-ssid`, `--wifi-password`).
+
 ## v1.4.1 – 2026-12-02
 
 Play against the computer.

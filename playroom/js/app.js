@@ -11,6 +11,7 @@ import { celebrate, tween } from './fx.js';
 import { boardSVG } from './dartboard.js';
 import { lineChart, PLAYER_COLORS } from './charts.js';
 import { BOT_LEVELS, botPlayer, botDart } from './bots.js';
+import { computeLeague, lineup, stakes, monthStats, leagueMonths, nextFour, LEAGUE_TYPES, START, NEW_GAMES } from './league.js';
 
 const ALL = [...GAMES, ...TRAININGS];
 const BY_ID = Object.fromEntries(ALL.map((G) => [G.id, G]));
@@ -57,6 +58,7 @@ let sel = null;             // dart slot selected for correction
 let mod = 1;                // keypad multiplier for the next number
 let lastMsgT = 0;
 let lastHistoryId = null;
+let savePending = Promise.resolve();       // the results screen waits for it to show league changes
 let page = 'home';
 
 function keyOf() { const s = game.s; return `${s.set}.${s.leg}.${s.visitNo}`; }
@@ -97,7 +99,7 @@ function act(fn, { silent = false } = {}) {
   const shown = silent ? false : handleEvents(game.events);
   game.events = [];
   if (s.msg && s.msg.t > lastMsgT) { lastMsgT = s.msg.t; if (!shown) toast(tr(s.msg.text), s.msg.kind); }
-  if (s.matchOver && !s.saved) { s.saved = true; saveHistory(false); }
+  if (s.matchOver && !s.saved) { s.saved = true; savePending = saveHistory(false); }
   saveActive();
   if (page === 'game') renderGame();
   scheduleBot();
@@ -189,6 +191,7 @@ async function saveHistory(partial) {
   const ids = (i) => (game.teamMode ? s.players[i].members.map((k) => people[k].id) : [s.players[i].id]);
   const rec = {
     type: G.id, stype: G.stype, title: G.title, training: !!G.training, partial, cfg: game.cfg,
+    ...(game.cfg.league ? { league: true } : {}),
     players: people,
     winner: won && !game.teamMode ? s.players[s.winner].id : null,
     ranking: (s.ranking || []).flatMap(ids),
@@ -451,7 +454,7 @@ function route() {
     a.dataset.nav === page || (a.dataset.nav === 'home' && ['home', 'setup', 'game', 'remote'].includes(page))));
   $app.className = page === 'game' || page === 'remote' ? 'full' : '';
   ({ home: renderHome, setup: () => renderSetup(parts[1]), game: renderGame, remote: renderRemote,
-     stats: () => renderStats(parts[1]), players: renderPlayers, settings: renderSettings }[page] || renderHome)();
+     stats: () => renderStats(parts[1]), league: () => renderLeague(parts[1]), players: renderPlayers, settings: renderSettings }[page] || renderHome)();
 }
 window.addEventListener('hashchange', route);
 
@@ -506,12 +509,17 @@ async function renderSetup(id) {
   const who = (pid) => known.get(pid) || botPlayer(pid, t);          // a remembered player or a bot ('bot:club:1')
   let chosen = store.get('lastPlayers.' + id, store.get('lastPlayers', [])).filter((pid) => who(pid));
   const cfg = { ...Object.fromEntries(G.settings.map((s) => [s.key, s.default])), ...store.get('cfg.' + id, {}) };
+  const fromLeague = sessionStorage.getItem('leagueNext') === id;
+  sessionStorage.removeItem('leagueNext');
+  let leagueOn = fromLeague || store.get('leagueOn.' + id, false);
 
   const draw = () => {
     const pool = players.filter((p) => !chosen.includes(p.id));
     const count = chosen.length;
     const teams = G.teams ? +cfg.teams || 0 : 0;
     const okCount = count >= Math.max(G.minPlayers, teams) && count <= G.maxPlayers;
+    // league: X01 / Cricket, people only, 1 v 1 or 2 v 2
+    const lgOk = LEAGUE_TYPES.includes(G.id) && chosen.every((pid) => known.has(pid)) && ((count === 2 && teams < 3) || (count === 4 && teams === 2));
     const teamTag = (k) => (teams >= 2 ? `<span class="chip team t${k % teams}">${t('Team {n}', { n: (k % teams) + 1 })}</span>` : '');
     $app.innerHTML = `
       <h1>${esc(tr(G.title))} ${G.training ? `<span class="chip">${t('Training')}</span>` : ''}</h1>
@@ -534,6 +542,8 @@ async function renderSetup(id) {
           ${G.settings.map((s) => `<div class="setting"><label>${esc(tr(s.label))}</label><select data-set="${s.key}">${
             s.options.map(([v, l], k) => `<option value="${k}" ${String(v) === String(cfg[s.key]) ? 'selected' : ''}>${esc(tr(l))}</option>`).join('')}</select></div>`).join('')
             || `<p class="mut">${t('No settings.')}</p>`}
+          ${lgOk ? `<label class="setrow lgtoggle"><div><b>🏅 ${t('League game')}</b><div class="mut">${t('Counts for the league table.')} <a href="#/league">${t('Table')}</a></div></div>
+            <input type="checkbox" class="switch" id="lgon" ${leagueOn ? 'checked' : ''}></label>` : ''}
           <button id="start" class="primary" style="width:100%;margin-top:6px" ${okCount ? '' : 'disabled'}>${t('Start {game}', { game: esc(tr(G.title)) })}</button>
           ${okCount ? '' : `<p class="mut">${t('Choose {n} player(s).', { n: `${Math.max(G.minPlayers, teams)}${G.maxPlayers > Math.max(G.minPlayers, teams) ? `–${G.maxPlayers}` : ''}` })}</p>`}
         </div>
@@ -554,6 +564,8 @@ async function renderSetup(id) {
       cfg[s.key] = s.options[+el.value][0];
       if (s.key === 'teams') draw();
     });
+    const lgon = document.getElementById('lgon');
+    if (lgon) lgon.onchange = () => { leagueOn = lgon.checked; };
     document.getElementById('shuffle').onclick = () => { chosen.sort(() => Math.random() - 0.5); draw(); };
     document.getElementById('newp').onsubmit = async (e) => {
       e.preventDefault();
@@ -572,7 +584,8 @@ async function renderSetup(id) {
       store.set('lastPlayers', chosen);
       api.send('POST', 'players/touch', { ids: chosen.filter((pid) => known.has(pid)) });
       if (game && !game.s.matchOver && !confirm(t('A game is running here. Replace it?'))) return;
-      hostGame(new G({ ...cfg }, chosen.map(who)));
+      store.set('leagueOn.' + id, leagueOn);
+      hostGame(new G({ ...cfg, ...(lgOk && leagueOn ? { league: true } : {}) }, chosen.map(who)));
       prefetchNames();
       location.hash = '#/game';
     };
@@ -755,6 +768,7 @@ function renderResults() {
       </div>
       <p class="mut">${t('Results are saved to the statistics.')}</p>
     </div>
+    ${game.cfg.league ? `<div id="leaguebox" class="card lg-box">${leagueBox.id === lastHistoryId && lastHistoryId ? leagueBox.html : ''}</div>` : ''}
     ${resultsVisuals()}`;
   document.getElementById('rematch').onclick = () => {
     let players = s.players.length > 1 && !G.training ? [...s.players.slice(1), s.players[0]] : s.players;
@@ -766,6 +780,7 @@ function renderResults() {
     renderGame();
   };
   document.getElementById('undoLast').onclick = undoAction;
+  if (game.cfg.league) fillLeagueBox();
   document.getElementById('home').onclick = async () => { game = null; await api.send('DELETE', 'active'); location.hash = '#/'; };
 }
 
@@ -947,6 +962,219 @@ async function renderStats(pid) {
   $app.querySelectorAll('[data-delh]').forEach((b) => b.onclick = async () => {
     if (confirm(t('Delete this session from the statistics (for all its players)?'))) { await api.send('DELETE', 'history/' + b.dataset.delh); renderStats(pid); }
   });
+}
+
+// ------------------------------------------------------------------ league
+const locale = () => (getLang() === 'de' ? 'de-DE' : 'en-GB');
+const signed = (d) => `${d >= 0 ? '+' : '−'}${Math.abs(Math.round(d))}`;
+const deltaSpan = (d) => `<span class="${Math.round(d) >= 0 ? 'up' : 'down'}">${signed(d)}</span>`;
+const dayLabel = (ts) => new Date(ts * 1000).toLocaleDateString(locale(), { day: 'numeric', month: 'numeric' });
+const monthLabel = (m) => { const [y, mo] = m.split('-'); return new Date(+y, +mo - 1, 1).toLocaleDateString(locale(), { month: 'long', year: 'numeric' }); };
+const seasonName = (se, k) => se.name || t('Season {n}', { n: k + 1 });
+const formChips = (form) => `<span class="lg-form">${form.map((r) => `<b class="${r}">${t(r === 'W' ? 'W' : r === 'L' ? 'L' : 'D')}</b>`).join('')}</span>`;
+
+async function leagueData() {
+  const [players, hist, lg] = await Promise.all([api.get('players'), api.get('history'), api.get('league')]);
+  const seasons = (lg && lg.seasons) || [{ id: 's1', name: '', start: 0, end: null }];
+  const names = Object.fromEntries(players.map((p) => [p.id, p.name]));
+  const results = seasons.map((se) => computeLeague(hist, se, names));
+  return { players, hist, seasons, names, results, byId: Object.fromEntries(hist.map((r) => [r.id, r])) };
+}
+
+let leagueMonth = null;
+async function renderLeague(sid) {
+  const D = await leagueData();
+  const { players, seasons, results, byId, names } = D;
+  const cur = seasons.length - 1;
+  let si = seasons.findIndex((se) => se.id === sid);
+  if (si < 0) si = cur;
+  const season = seasons[si], L = results[si], live = results[cur];
+  const liveMap = new Map(live.table.map((p) => [p.id, p]));
+  const nameOf = (id) => names[id] || (L.table.find((p) => p.id === id) || {}).name || '?';
+  const ratingOf = (id) => (liveMap.has(id) ? liveMap.get(id).rating : START);
+  const gamesOf = (id) => (liveMap.has(id) ? liveMap.get(id).games : 0);
+
+  // ---- who is at the board → line-up from the running season's table
+  let present = store.get('league.present', []).filter((id) => names[id]);
+  const today = new Date().toDateString();
+  const todayGames = {};
+  for (const m of live.matches) if (new Date(m.ts * 1000).toDateString() === today) for (const id of m.sides.flat()) todayGames[id] = (todayGames[id] || 0) + 1;
+  const lastPlayed = Object.fromEntries(live.table.map((p) => [p.id, p.last]));
+
+  const matchCard = () => {
+    const picks = present.length > 4 ? nextFour(present, todayGames, lastPlayed) : present;
+    const lu = lineup(picks, ratingOf);
+    const out = present.filter((id) => !picks.includes(id));
+    let body;
+    if (!lu) {
+      body = `<p class="mut">${present.length ? t('Pick 2 players for a single or 4 for doubles.') : t('Tap who is at the board.')}</p>`;
+    } else {
+      const st = stakes(lu.sides, ratingOf, gamesOf);
+      const side = (ids, k) => {
+        const p = k === 0 ? lu.p0 : 1 - lu.p0;
+        return `<div class="lg-side t${k}">
+          <div class="lg-names">${ids.map((id) => esc(nameOf(id))).join(' & ')}</div>
+          <div class="lg-pct">${Math.round(p * 100)} %</div>
+          ${ids.map((id) => `<div class="mut lg-stake">${esc(nameOf(id))} ${Math.round(ratingOf(id))} · ${t('win')} ${deltaSpan((k === 0 ? st.win0 : st.win1)[id])} · ${t('loss')} ${deltaSpan((k === 0 ? st.win1 : st.win0)[id])}</div>`).join('')}
+        </div>`;
+      };
+      body = `<div class="lg-match">${side(lu.sides[0], 0)}<div class="lg-vs">vs</div>${side(lu.sides[1], 1)}</div>
+        <div class="lg-prob" role="img" aria-label="${t('Win chance')} ${Math.round(lu.p0 * 100)} % – ${Math.round((1 - lu.p0) * 100)} %">
+          <i style="width:${(lu.p0 * 100).toFixed(1)}%;background:${PLAYER_COLORS[0]}"></i><i style="background:${PLAYER_COLORS[1]}"></i></div>
+        <p class="mut" style="margin:6px 0 10px">${lu.sides[0].length === 2 ? t('1st & 4th against 2nd & 3rd. The lower rated side throws first.') : t('The lower rated player throws first.')}
+          ${out.length ? ' ' + t('Sitting out: {names} (played most today).', { names: out.map((id) => esc(nameOf(id))).join(', ') }) : ''}</p>
+        <div class="row">${LEAGUE_TYPES.map((id) => BY_ID[id]).filter(Boolean).map((G) => `<button class="primary" data-lgstart="${G.id}">${t('Set up {game}', { game: esc(tr(G.title)) })}</button>`).join('')}</div>`;
+    }
+    return `<div class="card" id="lgmatch"><h3>${t('Next game')}</h3>
+      <div class="pchips">${players.map((p) => `<button class="pchip ${present.includes(p.id) ? 'on' : ''}" data-present="${p.id}" aria-pressed="${present.includes(p.id)}">${esc(p.name)}${liveMap.has(p.id) ? ` <small>${Math.round(ratingOf(p.id))}</small>` : ''}</button>`).join('')
+        || `<span class="mut">${t('No players yet.')} <a href="#/players">${t('Players')}</a></span>`}</div>
+      ${body}</div>`;
+  };
+
+  // ---- table
+  const tableRows = L.table.map((p) => {
+    const lastM = [...L.matches].reverse().find((m) => m.delta[p.id] !== undefined);
+    return `<tr class="${p.provisional ? 'prov' : ''}">
+      <td class="num">${p.provisional ? '' : p.rank}</td>
+      <td><b>${esc(nameOf(p.id))}</b>${p.provisional ? ` <span class="chip lg-new" title="${t('Provisional until {n} games', { n: NEW_GAMES })}">${t('new')}</span>` : ''}${
+        p.streak >= 3 ? ` <span title="${t('{n} wins in a row', { n: p.streak })}">🔥${p.streak}</span>` : ''}</td>
+      <td class="num"><b>${Math.round(p.rating)}</b> ${lastM ? `<small>${deltaSpan(lastM.delta[p.id])}</small>` : ''}</td>
+      <td class="num">${p.games}</td>
+      <td class="num">${p.wins}–${p.losses}${p.draws ? `–${p.draws}` : ''}</td>
+      <td class="num opt">${Math.round((p.wins / p.games) * 100)} %</td>
+      <td class="opt">${formChips(p.form)}</td>
+      <td class="num opt">${p.avg ?? '–'}</td></tr>`;
+  }).join('');
+  const champion = (R) => R.table.find((p) => !p.provisional) || R.table[0];
+
+  // ---- rating chart: one line per player (up to 8, most games), value after every league game
+  const shown = [...L.table].sort((a, b) => b.games - a.games).slice(0, PLAYER_COLORS.length)
+    .sort((a, b) => L.matches.findIndex((m) => m.delta[a.id] !== undefined) - L.matches.findIndex((m) => m.delta[b.id] !== undefined));
+  const ratingSeries = shown.map((p, k) => {
+    let r = null;
+    return { name: nameOf(p.id), color: PLAYER_COLORS[k],
+      values: L.matches.map((m) => (m.delta[p.id] !== undefined ? (r = m.before[p.id] + m.delta[p.id]) : r)).map((v) => (v === null ? null : Math.round(v))) };
+  });
+  const chart = L.matches.length >= 2 ? lineChart(ratingSeries, { label: t('Rating after each league game'), xLabels: L.matches.map((m) => dayLabel(m.ts)), xTitle: t('Games'), decimals: 0 }) : '';
+
+  // ---- rivalries and duos
+  const rivals = [];
+  for (const p of L.table) for (const [o, v] of Object.entries(p.vs)) if (p.id < o) rivals.push({ a: p.id, b: o, games: v.games, wa: v.wins, wb: ((L.table.find((x) => x.id === o) || { vs: {} }).vs[p.id] || {}).wins || 0 });
+  rivals.sort((x, y) => y.games - x.games);
+  const duos = L.pairs.map((d) => ({ ...d, pct: d.wins / d.games })).sort((a, b) => b.pct - a.pct || b.games - a.games);
+
+  // ---- month
+  const months = leagueMonths(results);
+  if (!months.includes(leagueMonth)) leagueMonth = months[0] || null;
+  const monthCard = () => {
+    if (!leagueMonth) return '';
+    const M = monthStats(results, leagueMonth, byId, names);
+    const A = M.awards;
+    const tile = (icon, title, who, value) => (who ? `<div><span>${icon} ${t(title)}</span><b>${esc(who)}</b><span class="mut">${value}</span></div>` : '');
+    return `<div class="card"><div class="row spread"><h3>${t('Month')}</h3>
+        <select id="lgmonth" style="width:auto">${months.map((m) => `<option value="${m}" ${m === leagueMonth ? 'selected' : ''}>${esc(monthLabel(m))}</option>`).join('')}</select></div>
+      <p class="mut" style="margin-top:0">${t('{n} league games', { n: M.games })}</p>
+      <div class="kv lg-awards">
+        ${tile('👑', 'Player of the month', A.climber && A.climber.name, A.climber && t('{d} rating', { d: signed(A.climber.value) }))}
+        ${tile('🎯', 'Best average', A.average && A.average.name, A.average && `⌀ ${A.average.value}`)}
+        ${tile('💯', 'Most 180s', A.t180 && A.t180.name, A.t180 && `${A.t180.value} × 180`)}
+        ${tile('✅', 'Highest checkout', A.checkout && A.checkout.name, A.checkout && A.checkout.value)}
+        ${tile('🏋', 'Iron man', A.ironman && A.ironman.name, A.ironman && t('{n} games', { n: A.ironman.value }))}
+        ${tile('🤝', 'Best duo', A.duo && A.duo.ids.map(nameOf).join(' & '), A.duo && t('{w} of {n} won', { w: A.duo.wins, n: A.duo.games }))}
+      </div>
+      <table class="lg-table" style="margin-top:10px"><tr><th>${t('Player')}</th><th class="num">${t('Games')}</th><th class="num">${t('Won')}</th><th class="num">${t('Rating')}</th><th class="num">⌀</th><th class="num opt">180</th></tr>
+        ${M.players.map((p) => `<tr><td><b>${esc(nameOf(p.id))}</b></td><td class="num">${p.games}</td><td class="num">${p.wins}</td><td class="num">${deltaSpan(p.delta)}</td><td class="num">${p.avg ?? '–'}</td><td class="num opt">${p.t180 || ''}</td></tr>`).join('')}</table>
+      <p class="mut"><small>${t('Player of the month: most rating gained, at least 3 games. Best average: X01, at least 15 visits.')}</small></p></div>`;
+  };
+
+  const recent = [...L.matches].reverse().slice(0, 10);
+  const span = (se, k = si) => `${new Date((se.start || (results[k].matches[0] || {}).ts || Date.now() / 1000) * 1000).toLocaleDateString(locale())} – ${se.end ? new Date(se.end * 1000).toLocaleDateString(locale()) : t('today')}`;
+
+  $app.innerHTML = `<div class="row spread"><h1>🏅 ${t('League')}</h1>
+      <select id="lgseason" style="width:auto">${seasons.map((se, k) => `<option value="${se.id}" ${k === si ? 'selected' : ''}>${esc(seasonName(se, k))}${k === cur ? '' : ' ✓'}</option>`).join('')}</select></div>
+    ${si === cur ? matchCard() : `<div class="card"><p class="mut" style="margin:0">${t('A finished season. The current table and the line-up are in {s}.', { s: esc(seasonName(seasons[cur], cur)) })}</p></div>`}
+    <div class="card"><div class="row spread"><h3>${t('Table')} · ${esc(seasonName(season, si))}</h3><span class="mut">${esc(span(season))}</span></div>
+      ${L.table.length ? `<table class="lg-table"><tr><th class="num">#</th><th>${t('Player')}</th><th class="num">${t('Rating')}</th><th class="num">${t('Games')}</th><th class="num">${t('W–L')}</th><th class="num opt">${t('Win %')}</th><th class="opt">${t('Form')}</th><th class="num opt">⌀</th></tr>${tableRows}</table>
+        <p class="mut"><small>${t('Elo rating, everyone starts at {s}. Doubles use the team average; both partners win or lose the same. New players count as provisional for their first {n} games and are listed below the others.', { s: START, n: NEW_GAMES })}</small></p>`
+        : `<p class="mut">${t('No league games yet. Choose who is at the board above, or switch on "League game" when setting up X01 or Cricket for 2 or 4 players.')}</p>`}
+    </div>
+    ${chart ? `<div class="card">${chart}</div>` : ''}
+    ${monthCard()}
+    ${duos.length || rivals.length ? `<div class="card lg-two">
+      ${duos.length ? `<div><h3>${t('Duos')}</h3><table class="lg-table">${duos.slice(0, 8).map((d) => `<tr><td>${d.ids.map((id) => esc(nameOf(id))).join(' & ')}</td><td class="num">${d.wins}/${d.games}</td><td class="num">${Math.round(d.pct * 100)} %</td></tr>`).join('')}</table></div>` : ''}
+      ${rivals.length ? `<div><h3>${t('Rivalries')}</h3><table class="lg-table">${rivals.slice(0, 8).map((r) => `<tr><td class="${r.wa > r.wb ? 'lead' : ''}">${esc(nameOf(r.a))}</td><td class="num"><b>${r.wa} : ${r.wb}</b></td><td class="${r.wb > r.wa ? 'lead' : ''}">${esc(nameOf(r.b))}</td></tr>`).join('')}</table></div>` : ''}
+    </div>` : ''}
+    ${recent.length ? `<div class="card"><h3>${t('Recent league games')}</h3><table class="lg-table">${recent.map((m) => {
+      const sideTxt = (k) => m.sides[k].map((id) => `${esc(nameOf(id))} ${deltaSpan(m.delta[id])}`).join(' & ');
+      const won = (k) => (k === 0 ? m.s0 === 1 : m.s0 === 0);
+      return `<tr><td class="mut">${fmtDate(m.ts)}</td><td>${esc(tr(m.title || ''))}</td><td class="${won(0) ? 'lead' : ''}">${sideTxt(0)}</td><td class="mut">vs</td><td class="${won(1) ? 'lead' : ''}">${sideTxt(1)}</td></tr>`;
+    }).join('')}</table></div>` : ''}
+    <div class="card"><h3>${t('Seasons')}</h3>
+      <table class="lg-table">${seasons.map((se, k) => { const c = champion(results[k]); return `<tr><td><a href="#/league/${se.id}">${esc(seasonName(se, k))}</a></td><td class="mut">${esc(span(se, k))}</td>
+        <td class="num">${t('{n} games', { n: results[k].matches.length })}</td><td>${k === cur ? `<span class="mut">${t('running')}</span>` : c ? `🏆 ${esc(nameOf(c.id))}` : ''}</td></tr>`; }).join('')}</table>
+      <div class="row" style="margin-top:10px"><button id="lgrename" class="ghost">${t('Rename')}</button><button id="lgnew" class="danger">${t('Start a new season')}</button></div>
+      <p class="mut"><small>${t('A new season resets every rating to {s}. Past seasons stay viewable here, and all games stay in the statistics.', { s: START })}</small></p>
+    </div>`;
+
+  // ---- events
+  const redrawMatch = () => { document.getElementById('lgmatch').outerHTML = matchCard(); bindMatch(); };
+  const bindMatch = () => {
+    $app.querySelectorAll('[data-present]').forEach((b) => b.onclick = () => {
+      const id = b.dataset.present;
+      present = present.includes(id) ? present.filter((x) => x !== id) : [...present, id];
+      store.set('league.present', present);
+      redrawMatch();
+    });
+    $app.querySelectorAll('[data-lgstart]').forEach((b) => b.onclick = () => {
+      const id = b.dataset.lgstart;
+      const picks = present.length > 4 ? nextFour(present, todayGames, lastPlayed) : present;
+      const lu = lineup(picks, ratingOf);
+      if (!lu) return;
+      store.set('cfg.' + id, { ...store.get('cfg.' + id, {}), teams: lu.order.length === 4 ? 2 : 0 });
+      store.set('lastPlayers.' + id, lu.order);
+      sessionStorage.setItem('leagueNext', id);
+      location.hash = '#/setup/' + id;
+    });
+  };
+  if (si === cur) bindMatch();
+  document.getElementById('lgseason').onchange = (e) => { location.hash = '#/league/' + e.target.value; };
+  const ms = document.getElementById('lgmonth');
+  if (ms) ms.onchange = () => { leagueMonth = ms.value; renderLeague(sid); };
+  document.getElementById('lgnew').onclick = async () => {
+    const name = prompt(t('Name of the new season'), t('Season {n}', { n: seasons.length + 1 }));
+    if (name === null) return;
+    if (!confirm(t('Start "{name}"? Every rating starts again at {s}. {old} is closed and stays viewable.', { name: name || t('Season {n}', { n: seasons.length + 1 }), s: START, old: seasonName(seasons[cur], cur) }))) return;
+    await api.send('POST', 'league/season', { name });
+    location.hash = '#/league';
+    renderLeague();
+  };
+  document.getElementById('lgrename').onclick = async () => {
+    const name = prompt(t('New name'), seasonName(season, si));
+    if (name === null) return;
+    await api.send('PUT', 'league/season/' + season.id, { name });
+    renderLeague(sid);
+  };
+}
+
+/** after a league game: rating changes on the results screen */
+let leagueBox = { id: null, html: '' };
+async function fillLeagueBox() {
+  await savePending;
+  const el = () => document.getElementById('leaguebox');
+  const id = lastHistoryId;
+  if (!id || !el()) return;
+  if (leagueBox.id !== id) {
+    const D = await leagueData();
+    const L = D.results[D.results.length - 1];
+    const m = L.matches.find((x) => x.id === id);
+    if (!m) return;
+    const byP = new Map(L.table.map((p) => [p.id, p]));
+    leagueBox = { id, html: `<h3>🏅 ${t('League')}</h3><ul class="lg-deltas">${m.sides.flat().map((pid) => {
+      const p = byP.get(pid);
+      return `<li><b>${esc(D.names[pid] || p.name)}</b><span class="mut">${Math.round(m.before[pid])} → ${Math.round(m.before[pid] + m.delta[pid])}</span>${deltaSpan(m.delta[pid])}<span class="mut">${p.provisional ? t('new') : '#' + p.rank}</span></li>`;
+    }).join('')}</ul><a href="#/league">${t('Open the league table')}</a>` };
+  }
+  if (el()) el().innerHTML = leagueBox.html;
 }
 
 // ------------------------------------------------------------------ settings (per device)

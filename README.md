@@ -40,7 +40,7 @@
 | | |
 |---|---|
 | **Hub** – `http://dartbox.local/` | One page for everything: open Autodarts, the board manager or the local playroom, control what the box's screen shows from your phone, WiFi setup, updates. |
-| **Local playroom** – `http://dartbox.local:8081/` | X01, Cricket (both also in teams), Around the Clock, Shanghai, Killer, Halve-It, Count Up, Baseball, Gotcha, Golf, Scram, Nine Lives + training (Bob's 27, doubles, checkouts, target practice, …) with per-player statistics. Works offline. |
+| **Local playroom** – `http://dartbox.local:8081/` | X01, Cricket (both also in teams), Around the Clock, Shanghai, Killer, Halve-It, Count Up, Baseball, Gotcha, Golf, Scram, Nine Lives + training (Bob's 27, doubles, checkouts, target practice, …) with per-player statistics and an Elo league table with fair 2 v 2 line-ups. Works offline. |
 | **WiFi setup hotspot** | No known network? The box opens `Dartbox-xxxx`; your phone shows the setup page automatically. |
 | **Kiosk mode** | With a monitor: fullscreen browser, no desktop, a 🎯 button to get back to the hub. |
 | **Reset without keyboard** | Power button 3× = setup mode, 5× = forget all WiFi, or a USB stick. |
@@ -227,6 +227,14 @@ Everything can be switched off in **⚙ Settings** (per device, so the box's scr
 | Dartboard view, on phones, show targets | the board panel (wide screens by default) and the target highlights |
 
 **The caller** – on the box, Dartbox speaks with a natural neural voice ([Piper](https://github.com/rhasspy/piper), runs offline, no cloud): German "Thorsten" (emotional variant – an excited style for 180s, checkouts and wins) and British "Alan" in English. Big moments are louder, a touch faster and get some arena reverb; ton-forty-plus scores sometimes get praise ("Great darts!" / "Klasse Darts!"). Phrases are rendered once in the background and cached, so calls are instant. The natural voices are rendered on the box, so phones and PCs that open the playroom get them too. Each device chooses its voice in ⚙ Settings → Caller (*Automatic* = the box default). More voices to choose from: add their names to `CALLER_VOICES_EXTRA` in `/etc/dartbox/dartbox.conf` (suggestions are listed there, any voice from [piper-voices](https://huggingface.co/rhasspy/piper-voices) works) and re-run the installer; `CALLER_VOICE_DE` / `CALLER_VOICE_EN` set the default.
+
+**League** (🏅 *League* in the menu) – an office ladder with Elo ratings, like the ones for table tennis:
+
+- **Who plays whom:** tap who is at the board. With four, the table sets the teams – **1st & 4th against 2nd & 3rd** – and shows each side's win chance and how many points every player wins or loses. Two players play a single. With more than four, the ones who played least today go first. *Set up X01 / Cricket* opens the game with the line-up and the *League game* switch already set; the weaker side throws first.
+- **What counts:** X01 and Cricket games with *League game* switched on (also available in the normal setup), 1 v 1 or 2 v 2, people only, played to the end. Everyone starts at 1000; doubles use the team's average and both partners win or lose the same. New players move faster and are listed as *new* for their first 5 games. After a league game the results show every player's change and new place.
+- **Table:** rating, last change, games, wins–losses, win %, form (last five), winning streaks and the X01 average. Below it a rating chart over the season, **duos** (best partnerships) and **rivalries** (head-to-head records), and the latest league games.
+- **Month:** pick a month for its awards – *Player of the month* (most rating gained), best average, most 180s, highest checkout, most games, best duo – and a monthly table.
+- **Seasons (reset):** *Start a new season* puts every rating back to 1000. Past seasons stay viewable with their champion, and no game is deleted. Deleting a wrong record in the statistics recalculates the table.
 
 **Statistics** – per player: an all-time hit map ("where your darts land"), X01 average, first-9 average, checkout %, highest checkout, best leg, 180s / 140+ / 100+, Cricket MPR, Bob's 27, doubles heat map, checkout and target practice rates, trend charts, recent sessions (wrong records can be deleted).
 

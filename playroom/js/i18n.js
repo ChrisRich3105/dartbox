@@ -98,6 +98,29 @@ const RULES = [
 
 // ------------------------------------------------------------------ German
 const DE = {
+  // league
+  'League': 'Liga', 'Season {n}': 'Saison {n}', 'W': 'S', 'L': 'N', 'D': 'U', 'win': 'Sieg', 'loss': 'Niederlage',
+  'Pick 2 players for a single or 4 for doubles.': 'Wähle 2 Spieler für ein Einzel oder 4 für ein Doppel.',
+  'Tap who is at the board.': 'Tippe an, wer am Board ist.', 'Win chance': 'Siegchance',
+  '1st & 4th against 2nd & 3rd. The lower rated side throws first.': '1. & 4. gegen 2. & 3. Die schwächer bewertete Seite beginnt.',
+  'The lower rated player throws first.': 'Der schwächer bewertete Spieler beginnt.',
+  'Sitting out: {names} (played most today).': 'Setzt aus: {names} (heute am meisten gespielt).',
+  'Set up {game}': '{game} vorbereiten', 'Next game': 'Nächstes Spiel', 'Provisional until {n} games': 'Vorläufig bis {n} Spiele',
+  'new': 'neu', '{n} wins in a row': '{n} Siege in Folge', 'Rating after each league game': 'Wertung nach jedem Ligaspiel',
+  'Month': 'Monat', '{n} league games': '{n} Ligaspiele', 'Player of the month': 'Spieler des Monats',
+  '{d} rating': '{d} Punkte', 'Best average': 'Bester Schnitt', 'Most 180s': 'Meiste 180er', 'Highest checkout': 'Höchstes Finish',
+  'Iron man': 'Dauerbrenner', '{n} games': '{n} Spiele', 'Best duo': 'Bestes Duo', '{w} of {n} won': '{w} von {n} gewonnen',
+  'Won': 'Siege', 'Rating': 'Wertung', 'today': 'heute', 'Table': 'Tabelle', 'W–L': 'S–N', 'Win %': 'Sieg %', 'Form': 'Form',
+  'Player of the month: most rating gained, at least 3 games. Best average: X01, at least 15 visits.': 'Spieler des Monats: größter Wertungsgewinn, mindestens 3 Spiele. Bester Schnitt: X01, mindestens 15 Aufnahmen.',
+  'A finished season. The current table and the line-up are in {s}.': 'Eine abgeschlossene Saison. Die aktuelle Tabelle und die Aufstellung findest du in {s}.',
+  'Elo rating, everyone starts at {s}. Doubles use the team average; both partners win or lose the same. New players count as provisional for their first {n} games and are listed below the others.': 'Elo-Wertung, alle starten mit {s}. Im Doppel zählt der Teamschnitt; beide Partner gewinnen oder verlieren gleich viel. Neue Spieler sind in ihren ersten {n} Spielen vorläufig und stehen unter den anderen.',
+  'No league games yet. Choose who is at the board above, or switch on "League game" when setting up X01 or Cricket for 2 or 4 players.': 'Noch keine Ligaspiele. Wähle oben, wer am Board ist, oder schalte beim Einrichten von X01 oder Cricket für 2 oder 4 Spieler „Ligaspiel“ ein.',
+  'Duos': 'Duos', 'Rivalries': 'Duelle', 'Recent league games': 'Letzte Ligaspiele', 'Seasons': 'Saisons', 'running': 'läuft',
+  'Start a new season': 'Neue Saison starten',
+  'A new season resets every rating to {s}. Past seasons stay viewable here, and all games stay in the statistics.': 'Eine neue Saison setzt alle Wertungen auf {s} zurück. Frühere Saisons bleiben hier einsehbar, alle Spiele bleiben in der Statistik.',
+  'Name of the new season': 'Name der neuen Saison',
+  'Start "{name}"? Every rating starts again at {s}. {old} is closed and stays viewable.': '„{name}“ starten? Alle Wertungen beginnen wieder bei {s}. {old} wird abgeschlossen und bleibt einsehbar.',
+  'Open the league table': 'Zur Ligatabelle', 'League game': 'Ligaspiel', 'Counts for the league table.': 'Zählt für die Ligatabelle.',
   // ---- navigation / common
   'Play': 'Spielen', 'Stats': 'Statistik', 'Players': 'Spieler', 'Settings': 'Einstellungen', 'Hub': 'Hub',
   'Games': 'Spiele', 'Training': 'Training', 'Add': 'Hinzufügen', 'Done': 'Fertig', 'Yes': 'Ja', 'No': 'Nein',

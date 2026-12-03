@@ -7,6 +7,7 @@ import { boardSVG } from '../js/dartboard.js';
 import { BOT_LEVELS, botPlayer, aimPoint, throwAt, botDart } from '../js/bots.js';
 import { GAMES } from '../js/games.js';
 import { TRAININGS } from '../js/training.js';
+import { computeLeague, sidesOf, lineup, stakes, monthStats, monthKey, nextFour, expected, START } from '../js/league.js';
 
 const P = (...names) => names.map((n, i) => ({ id: 'p' + i, name: n }));
 const results = [];
@@ -526,6 +527,48 @@ export function run() {
     const n = Math.max(2, G.minPlayers) > G.maxPlayers ? G.maxPlayers : Math.max(2, G.minPlayers);
     eq(`bots finish ${G.id} (world class and beginners), darts keep their spots`,
       [playOut(G, n, 'world', 3), playOut(G, n, 'beginner', 5)], [[true, true], [true, true]]);
+  }
+
+
+  // ---------------- league (Elo)
+  {
+    const ts0 = Date.UTC(2026, 10, 3, 12) / 1000;                     // 3 Nov 2026
+    const one = (id, a, b, win, ts, extra = {}) => ({ id, ts, league: true, type: 'x01', stype: 'x01',
+      players: [{ id: a, name: a.toUpperCase() }, { id: b, name: b.toUpperCase() }], winner: win,
+      stats: { [a]: { points: 501, darts: 18, t180: 1, highCo: 81 }, [b]: { points: 400, darts: 18, t180: 0, highCo: 0 } }, ...extra });
+    const two = (id, t0, t1, w, ts) => ({ id, ts, league: true, type: 'x01', stype: 'x01',
+      players: [...t0, ...t1].map((x) => ({ id: x, name: x })), winner: null, teams: [t0, t1], winners: w === 0 ? t0 : t1, stats: {} });
+    eq('league ignores non-league, partial, bots, 3 sides', [
+      sidesOf({ ...one('x', 'a', 'b', 'a', 1), league: false }), sidesOf({ ...one('x', 'a', 'b', 'a', 1), partial: true }),
+      sidesOf(one('x', 'a', 'bot:club:1', 'a', 1)),
+      sidesOf({ league: true, players: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], winner: 'a' }),
+      sidesOf({ league: true, teams: [['a', 'b'], ['c']], winners: ['c'], players: [] })], [null, null, null, null, null]);
+    eq('league draw is 0.5', sidesOf({ league: true, players: [{ id: 'a' }, { id: 'b' }], winner: null }).s0, 0.5);
+    let L = computeLeague([one('1', 'a', 'b', 'a', ts0)]);
+    eq('league first game: newcomer K 48, ±24', [L.table[0].id, Math.round(L.table[0].rating), Math.round(L.table[1].rating)], ['a', START + 24, START - 24]);
+    eq('league provisional until 5 games', L.table[0].provisional, true);
+    const six = Array.from({ length: 6 }, (_, k) => one('g' + k, 'a', 'b', 'a', ts0 + k));
+    L = computeLeague(six);
+    eq('league zero-sum for equal K', Math.round(L.table[0].rating + L.table[1].rating), 2 * START);
+    eq('league record, form and streak', [L.table[0].wins, L.table[0].losses, L.table[0].form.join(''), L.table[0].streak, L.table[1].streak], [6, 0, 'WWWWW', 6, -6]);
+    eq('league x01 average and 180s', [L.table[0].avg, L.table[0].t180, L.table[0].highCo], [83.5, 6, 81]);
+    eq('league head to head', L.table[1].vs.a, { games: 6, wins: 0 });
+    L = computeLeague([two('d1', ['a', 'b'], ['c', 'd'], 0, ts0)]);
+    eq('league doubles: every winner +24', L.table.filter((p) => ['a', 'b'].includes(p.id)).map((p) => Math.round(p.rating)), [START + 24, START + 24]);
+    eq('league doubles pair stats', L.pairs.find((p) => p.ids.join() === 'a,b'), { ids: ['a', 'b'], games: 1, wins: 1 });
+    eq('league season window', computeLeague(six, { start: ts0 + 3, end: ts0 + 5 }).matches.length, 2);
+    eq('league expected 400 apart', Math.round(expected(1400, 1000) * 100), 91);
+    const R = { a: 1200, b: 1100, c: 1000, d: 900 };
+    const lu = lineup(['c', 'a', 'd', 'b'], (id) => R[id]);
+    eq('league lineup 1&4 v 2&3, weaker side first, alternate throw order', [lu.sides, lu.order], [[['b', 'c'], ['a', 'd']], ['b', 'a', 'c', 'd']]);
+    eq('league lineup equal teams = 50 %', Math.round(lu.p0 * 100), 50);
+    eq('league lineup 1 v 1', lineup(['a', 'c'], (id) => R[id]).sides, [['c'], ['a']]);
+    eq('league lineup needs 2 or 4', lineup(['a', 'b', 'c'], (id) => R[id]), null);
+    const st = stakes([['c'], ['a']], (id) => R[id]);
+    eq('league stakes: underdog wins more', st.win0.c > -st.win1.c, true);
+    eq('league next four: fewest games today', nextFour(['a', 'b', 'c', 'd', 'e'], { a: 2, b: 1 }, {}).sort(), ['c', 'd', 'e', 'b'].sort());
+    const ms = monthStats([computeLeague(six)], monthKey(ts0), Object.fromEntries(six.map((r) => [r.id, r])));
+    eq('league month: games, climber, 180s, checkout', [ms.games, ms.awards.climber.id, ms.awards.t180.value, ms.awards.checkout.value], [6, 'a', 6, 81]);
   }
 
   const failed = results.filter((r) => !r.ok);
