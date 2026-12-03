@@ -732,6 +732,7 @@ export class Golf extends Game {
   }
 
   maxRounds() { return +this.cfg.holes; }
+  botStop() { return this.cfg.counts === 'last' && this.g.vs !== null && this.g.vs <= 3; }   // keep a hit
   standing(i) { return -this.g.score[i]; }
   traceValue(i) { return this.g.score[i]; }
   targets() { return this.s.legWinner === null ? [{ n: this.hole(), m: 0 }] : []; }

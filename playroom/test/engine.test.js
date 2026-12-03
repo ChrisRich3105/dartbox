@@ -4,6 +4,9 @@ import { X01, Cricket, AroundTheClock, Shanghai, Killer, HalveIt, CountUp, Baseb
 import { Bobs27, Doubles, CheckoutPractice, TargetPractice, AtcTraining, X01Training, Ladder121, JdcChallenge } from '../js/training.js';
 import { playerStats } from '../js/stats.js';
 import { boardSVG } from '../js/dartboard.js';
+import { BOT_LEVELS, botPlayer, aimPoint, throwAt, botDart } from '../js/bots.js';
+import { GAMES } from '../js/games.js';
+import { TRAININGS } from '../js/training.js';
 
 const P = (...names) => names.map((n, i) => ({ id: 'p' + i, name: n }));
 const results = [];
@@ -485,6 +488,45 @@ export function run() {
   eq('scatter: 1 exact + 2 random dots in T20, 1 miss dot', ['T20', 'Miss'].map((k) => dots(posSvg).filter(([key]) => key === k).length), [3, 1]);
   eq('scatter: miss far off the board sits on the rim', /cx="0" cy="208"/.test(posSvg), true);
   eq('scatter: mark at an exact spot', /class="b-last" transform="translate\(2 -103\)"/.test(boardSVG({ scatter: { T20: 1 }, pos: [[2, -103, 'T20']], mark: { key: 'T20', x: 2, y: -103 } })), true);
+
+  // ---------------- computer players
+  const seeded = (a) => () => { a = (a + 0x6d2b79f5) >>> 0; let x = a; x = Math.imul(x ^ (x >>> 15), x | 1); x ^= x + Math.imul(x ^ (x >>> 7), x | 61); return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+  eq('bot ids', [botPlayer('bot:club:1'), botPlayer('bot:pro:2').name, botPlayer('bot:nope:1'), botPlayer('anna')],
+    [{ id: 'bot:club:1', name: 'Club Bot', bot: 'club' }, 'Pro Bot 2', null, null]);
+  eq('bots aim at the right bed', [{ n: 20, m: 3 }, { n: 16, m: 2 }, { n: 7, m: 1 }, { n: 25, m: 2 }, { n: 25, m: 1 }, { any: 'D' }].map((tg) => bedAtMM(...aimPoint(tg, 10))),
+    ['T20', 'D16', 'S7', 'Bull', '25', 'D20']);
+  eq('weak bots go for the fat single, good ones for the treble', [bedAtMM(...aimPoint({ n: 19, m: 0 }, 40)), bedAtMM(...aimPoint({ n: 19, m: 0 }, 10))], ['S19', 'T19']);
+  const perfect = throwAt(aimPoint({ n: 20, m: 3 }), 0);
+  eq('a throw without spread hits the aim and keeps its spot', [perfect.n, perfect.m, posFits(perfect.x, perfect.y, 'T20')], [20, 3, true]);
+  const avgs = BOT_LEVELS.map((lv) => {
+    const rnd = seeded(7);
+    let pts = 0;
+    for (let k = 0; k < 15000; k++) { const d = throwAt(aimPoint({ n: 20, m: 3 }, lv.sigma), lv.sigma, rnd); pts += d.n * d.m; }
+    return Math.abs((pts / 15000) * 3 - lv.avg) <= 4;
+  });
+  eq('bot levels throw their advertised average (±4)', avgs, BOT_LEVELS.map(() => true));
+  const bp = new X01({ start: 501, teams: 2 }, [{ id: 'a', name: 'A' }, botPlayer('bot:pro:1'), { id: 'c', name: 'C' }, botPlayer('bot:club:1')]);
+  eq('bots keep their level, also in teams', [bp.botOf(0), bp.botOf(1), bp.s.people[1].bot], ['', 'pro', 'pro']);
+  const gs = new Golf({ holes: 9 }, [botPlayer('bot:pro:1')]);
+  gs.dart({ n: 1, m: 1 });
+  eq('golf: a bot keeps a single (last dart counts)', gs.botStop(), true);
+
+  // every game and training, bots only, played to the end
+  const playOut = (G, n, level, seed) => {
+    const rnd = seeded(seed);
+    const g = new G({}, Array.from({ length: n }, (_, k) => botPlayer(`bot:${level}:${k + 1}`)));
+    let steps = 0;
+    while (!g.s.matchOver && steps++ < 30000) {
+      if (g.canThrow() && !(g.s.visit.length && g.botStop())) g.dart(botDart(g, g.botOf(), rnd));
+      else g.next();
+    }
+    return [g.s.matchOver, g.s.pos.some((p) => p.length > 0)];
+  };
+  for (const G of [...GAMES, ...TRAININGS]) {
+    const n = Math.max(2, G.minPlayers) > G.maxPlayers ? G.maxPlayers : Math.max(2, G.minPlayers);
+    eq(`bots finish ${G.id} (world class and beginners), darts keep their spots`,
+      [playOut(G, n, 'world', 3), playOut(G, n, 'beginner', 5)], [[true, true], [true, true]]);
+  }
 
   const failed = results.filter((r) => !r.ok);
   return { total: results.length, failed: failed.length, failures: failed };

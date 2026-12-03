@@ -204,6 +204,8 @@ On the box's own screen, every page has a small **🎯** button bottom-left that
 | Scram | 2 players, stopper and scorer swap after one inning · with or without bull · legs |
 | Nine Lives | Around the Clock with 3 / 5 / 9 lives · finish on bull · legs |
 
+**Computer opponents** (every game and training): add bots from *Beginner* (⌀ about 28) through *Casual*, *Club*, *League* and *Pro* to *World class* (⌀ about 106) next to the players. A bot throws by itself when it is its turn, aims where the game points (checkout route, open numbers, next target, …) and misses as much as its level does, so its averages, doubles and checkouts are realistic. Bots can also be team mates.
+
 **Teams** (X01, Cricket): 2–4 teams. Players are dealt into teams in the order of the line-up and throw in that order, so team mates alternate visit by visit. Scores are shared; averages, checkouts and the hit map stay per person.
 
 **Training** (1–4 players, everything goes into the statistics): Solo X01, Bob's 27, Doubles practice (hit rate per double), Checkout practice (random finishes from a range, 3/6/9 darts), Target practice (T20, T19, bull, … – hit % and points per visit), 121 checkout ladder (one higher after every finish, back down after a miss), Around the Clock (darts needed), JDC Challenge (Shanghai 10–15, every double, Shanghai 15–20 – max. 3380).

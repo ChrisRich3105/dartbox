@@ -5,6 +5,14 @@ All notable changes. The section of a version is used as its GitHub release note
 
 Format: `## vX.Y.Z – YYYY-MM-DD`, newest first.
 
+## v1.4.1 – 2026-12-02
+
+Play against the computer.
+
+- **Computer opponents in the playroom:** add a bot next to the players – from *Beginner* (average about 28) through *Casual*, *Club*, *League* and *Pro* to *World class* (about 106). A bot throws by itself when it is its turn, about one dart a second, and goes for the right targets: checkout routes in X01, open numbers in Cricket, the next number in Around the Clock and so on. It misses as much as its level does, so its averages, doubles and checkouts feel real.
+- Bots play every game and training, also as team mates. Their darts show on the board where they landed, and games against bots count in your statistics.
+- While a bot throws, darts from the board, the keypad or a phone are ignored, so nothing is counted for the wrong player. *Undo* still works and gives you a few seconds to go back into your own visit.
+
 ## v1.4.0 – 2026-12-02
 
 Install a Dartbox without typing a single command – plus team play, new games and a hit map that shows where your darts really landed.

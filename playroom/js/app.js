@@ -10,6 +10,7 @@ import { callerParts, prewarmList } from './caller.js';
 import { celebrate, tween } from './fx.js';
 import { boardSVG } from './dartboard.js';
 import { lineChart, PLAYER_COLORS } from './charts.js';
+import { BOT_LEVELS, botPlayer, botDart } from './bots.js';
 
 const ALL = [...GAMES, ...TRAININGS];
 const BY_ID = Object.fromEntries(ALL.map((G) => [G.id, G]));
@@ -99,7 +100,34 @@ function act(fn, { silent = false } = {}) {
   if (s.matchOver && !s.saved) { s.saved = true; saveHistory(false); }
   saveActive();
   if (page === 'game') renderGame();
+  scheduleBot();
   return r;
+}
+
+// ------------------------------------------------------------------ computer players
+// The hosting tab throws for bots: a dart about every second, then Next. After an undo the
+// bots wait a moment, so you can undo further back into your own visit.
+const BOT_DART_MS = 950, BOT_NEXT_MS = 1600, BOT_LEG_MS = 3200, BOT_UNDO_PAUSE_MS = 4000;
+let botTimer = null, botPauseUntil = 0, botKey = '';
+const botTurn = () => !!(game && !game.s.matchOver && game.s.legWinner === null && game.botOf());
+
+function scheduleBot() {
+  if (!game || page !== 'game' || game.s.matchOver) { clearTimeout(botTimer); botTimer = null; botKey = ''; return; }
+  const s = game.s, wait = Math.max(0, botPauseUntil - Date.now());
+  // same situation as the step already waiting (just a re-render): leave it alone
+  const key = `${keyOf()}|${s.visit.length}|${s.visitClosed}|${s.legWinner}|${botPauseUntil}`;
+  if (botTimer && key === botKey) return;
+  clearTimeout(botTimer); botTimer = null; botKey = key;
+  let ms = 0, step = null;
+  if (s.legWinner !== null) {
+    // a leg a bot finished: carry on by itself (after a human's leg, the human presses Next)
+    const last = s.lastDart && game.people[s.lastDart.i];
+    if (last && last.bot) { ms = BOT_LEG_MS; step = () => game.next(); }
+  } else if (game.botOf()) {
+    if (s.visitClosed || (s.visit.length && game.botStop())) { ms = BOT_NEXT_MS; step = () => game.next(); }
+    else { ms = s.visit.length ? BOT_DART_MS : BOT_DART_MS + 500; step = () => game.dart(botDart(game, game.botOf())); }
+  }
+  if (step) botTimer = setTimeout(() => { botTimer = null; botKey = ''; act(step); }, ms + wait);
 }
 
 // ------------------------------------------------------------------ events -> sounds, effects, caller
@@ -175,8 +203,10 @@ async function saveHistory(partial) {
 
 function inputDart(d) {
   if (sel !== null) { const i = sel; sel = null; act(() => game.correct(i, d), { silent: true }); }
+  else if (botTurn()) toast(t('{name} is throwing', { name: game.throwerName() }));
   else act(() => game.dart(d));
 }
+function undoAction() { sel = null; botPauseUntil = Date.now() + BOT_UNDO_PAUSE_MS; act(() => game.undo(), { silent: true }); }
 
 // ------------------------------------------------------------------ Autodarts board input
 const board = { on: store.get('board', true), seen: null, key: null, st: null, health: null, takeoutSince: 0, gap: false };
@@ -383,7 +413,7 @@ async function pollBoard() {
       const d = t[board.seen++];
       if (!board.key) board.key = keyOf();
       const at = boardPos(d);                    // where the board saw it, in mm (if it says)
-      if (game.canThrow()) act(() => game.dart({ n: d.n, m: d.m, ...(at ? { x: at[0], y: at[1] } : {}) }));
+      if (game.canThrow() && !botTurn()) act(() => game.dart({ n: d.n, m: d.m, ...(at ? { x: at[0], y: at[1] } : {}) }));
     }
   } finally {
     boardChip();
@@ -400,10 +430,10 @@ async function pollRemote() {
     if (remoteIn.since === null) { remoteIn.since = r.seq; return; }
     for (const it of r.items) {
       remoteIn.since = Math.max(remoteIn.since, it.seq);
-      if (it.action === 'dart' && it.dart) act(() => game.dart(it.dart));
+      if (it.action === 'dart' && it.dart) { if (!botTurn()) act(() => game.dart(it.dart)); }
       else if (it.action === 'correct' && it.dart) act(() => game.correct(it.index, it.dart), { silent: true });
-      else if (it.action === 'undo') act(() => game.undo(), { silent: true });
-      else if (it.action === 'next') act(() => game.next());
+      else if (it.action === 'undo') undoAction();
+      else if (it.action === 'next') { if (!botTurn()) act(() => game.next()); }
     }
   } catch { /* server restarting */ } finally {
     setTimeout(pollRemote, 600);
@@ -414,6 +444,7 @@ async function pollRemote() {
 function route() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
   page = parts[0] || 'home';
+  scheduleBot();                                          // bots only play while the game page is open
   remoteLast = ''; lastGameHTML = '';
   translateStatic();
   document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('active',
@@ -472,7 +503,8 @@ async function renderSetup(id) {
   let players = [];
   try { players = await api.get('players'); } catch { /* offline */ }
   const known = new Map(players.map((p) => [p.id, p]));
-  let chosen = store.get('lastPlayers.' + id, store.get('lastPlayers', [])).filter((pid) => known.has(pid));
+  const who = (pid) => known.get(pid) || botPlayer(pid, t);          // a remembered player or a bot ('bot:club:1')
+  let chosen = store.get('lastPlayers.' + id, store.get('lastPlayers', [])).filter((pid) => who(pid));
   const cfg = { ...Object.fromEntries(G.settings.map((s) => [s.key, s.default])), ...store.get('cfg.' + id, {}) };
 
   const draw = () => {
@@ -488,12 +520,14 @@ async function renderSetup(id) {
         <div class="card">
           <h3>${t('Players')} <span class="mut">(${G.minPlayers === G.maxPlayers ? G.minPlayers : `${G.minPlayers}–${G.maxPlayers}`})</span></h3>
           ${teams >= 2 ? `<p class="mut" style="margin:0 0 6px">${t('Players are dealt into teams in list order and throw in that order – use ↑ ↓ to change teams.')}</p>` : ''}
-          <ul class="plist">${chosen.map((pid, k) => `<li><span class="mut">${k + 1}.</span><span class="nm">${esc(known.get(pid).name)}</span>${teamTag(k)}
+          <ul class="plist">${chosen.map((pid, k) => `<li><span class="mut">${k + 1}.</span><span class="nm">${esc(who(pid).name)}</span>${teamTag(k)}
             <button data-up="${k}" ${k ? '' : 'disabled'}>↑</button><button data-dn="${k}" ${k < count - 1 ? '' : 'disabled'}>↓</button><button data-rm="${k}">✕</button></li>`).join('')
             || `<li class="mut">${t('Tap names below to add players')}</li>`}</ul>
           <div class="row" style="margin-top:8px"><button id="shuffle" ${count > 1 ? '' : 'disabled'}>${t('🔀 Shuffle order')}</button></div>
           <div class="pchips">${pool.map((p) => `<button class="pchip" data-add="${p.id}">+ ${esc(p.name)}</button>`).join('')}</div>
           <form id="newp" class="row"><input type="text" id="newname" placeholder="${t('New player name')}" maxlength="24" autocomplete="off" style="flex:1"><button>${t('Add')}</button></form>
+          <h4 class="bothead">${t('Computer opponents')}</h4>
+          <div class="pchips">${BOT_LEVELS.map((l) => `<button class="pchip bot" data-bot="${l.id}">+ ${esc(t(l.name))} <small>⌀ ${l.avg}</small></button>`).join('')}</div>
         </div>
         <div class="card">
           <h3>${t('Settings')}</h3>
@@ -505,6 +539,13 @@ async function renderSetup(id) {
         </div>
       </div>`;
     $app.querySelectorAll('[data-add]').forEach((b) => b.onclick = () => { if (chosen.length < G.maxPlayers) { chosen.push(b.dataset.add); draw(); } });
+    $app.querySelectorAll('[data-bot]').forEach((b) => b.onclick = () => {
+      if (chosen.length >= G.maxPlayers) return;
+      let n = 1;
+      while (chosen.includes(`bot:${b.dataset.bot}:${n}`)) n++;
+      chosen.push(`bot:${b.dataset.bot}:${n}`);
+      draw();
+    });
     $app.querySelectorAll('[data-rm]').forEach((b) => b.onclick = () => { chosen.splice(+b.dataset.rm, 1); draw(); });
     $app.querySelectorAll('[data-up]').forEach((b) => b.onclick = () => { const k = +b.dataset.up; [chosen[k - 1], chosen[k]] = [chosen[k], chosen[k - 1]]; draw(); });
     $app.querySelectorAll('[data-dn]').forEach((b) => b.onclick = () => { const k = +b.dataset.dn; [chosen[k + 1], chosen[k]] = [chosen[k], chosen[k + 1]]; draw(); });
@@ -529,9 +570,9 @@ async function renderSetup(id) {
       store.set('cfg.' + id, cfg);
       store.set('lastPlayers.' + id, chosen);
       store.set('lastPlayers', chosen);
-      api.send('POST', 'players/touch', { ids: chosen });
+      api.send('POST', 'players/touch', { ids: chosen.filter((pid) => known.has(pid)) });
       if (game && !game.s.matchOver && !confirm(t('A game is running here. Replace it?'))) return;
-      hostGame(new G({ ...cfg }, chosen.map((pid) => known.get(pid))));
+      hostGame(new G({ ...cfg }, chosen.map(who)));
       prefetchNames();
       location.hash = '#/game';
     };
@@ -602,6 +643,7 @@ function bindKeypad(send) {
 
 function statusLine(s) {
   if (s.matchOver) return '';
+  if (botTurn()) return t('{name} is throwing …', { name: game.throwerName() });
   if (s.legWinner !== null && s.legWinner !== undefined) return board.on ? t('Leg over – pull the darts (or press Next) to start the next leg') : t('Leg over – press Next to start the next leg');
   if (s.visitClosed) return board.on ? t('Pull the darts (or press Next)') : t('Press Next for the next player');
   return '';
@@ -629,8 +671,8 @@ async function renderGame() {
     lastBoardHTML = '';
     bindKeypad((x) => {
       if (x.dart) inputDart(x.dart);
-      else if (x.undo) { sel = null; act(() => game.undo(), { silent: true }); }
-      else if (x.next) { sel = null; act(() => game.next()); }
+      else if (x.undo) undoAction();
+      else if (x.next) { sel = null; if (!botTurn()) act(() => game.next()); }
     });
     document.getElementById('endgame').onclick = endGame;
   }
@@ -659,6 +701,7 @@ async function renderGame() {
     }
   }
   renderBoardPanel(s);
+  scheduleBot();
 }
 
 let lastBoardHTML = '';
@@ -722,7 +765,7 @@ function renderResults() {
     hostGame(new G({ ...game.cfg }, players));
     renderGame();
   };
-  document.getElementById('undoLast').onclick = () => act(() => game.undo(), { silent: true });
+  document.getElementById('undoLast').onclick = undoAction;
   document.getElementById('home').onclick = async () => { game = null; await api.send('DELETE', 'active'); location.hash = '#/'; };
 }
 

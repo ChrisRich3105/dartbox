@@ -72,6 +72,8 @@ main#app.full { max-width: none; padding: 10px 14px; }
 .pcol .nm { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pcol .up { font-size: 13px; color: var(--acc); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pcol:not(.active) .up { color: var(--mut); }
+.bothead { margin: 14px 0 4px; font-size: 14px; color: var(--mut); }
+.pchip.bot small { color: var(--mut); font-weight: 400; margin-left: 2px; }
 .chip.team { margin-left: 6px; padding: 2px 9px; font-size: 12px; }
 .chip.team.t0 { background: #0d3350; color: #8fd0ff; } .chip.team.t1 { background: #4a1426; color: #ff9db8; }
 .chip.team.t2 { background: #143d22; color: #8ee6a8; } .chip.team.t3 { background: #4a3608; color: #ffd27a; }

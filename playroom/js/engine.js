@@ -85,7 +85,7 @@ export class Game {
    * sides are ordered by team number, members keep their list order.
    */
   static makeSides(players, teams) {
-    const plain = players.map((p) => ({ id: p.id, name: p.name }));
+    const plain = players.map((p) => ({ id: p.id, name: p.name, ...(p.bot ? { bot: p.bot } : {}) }));   // bot: level of a computer player
     if (teams < 2 || players.length < 2) return { sides: plain, people: null };
     const tix = players.map((p, k) => (Number.isInteger(p.team) ? p.team : k % teams));
     const people = plain.map((p, k) => ({ ...p, team: tix[k] }));
@@ -116,6 +116,7 @@ export class Game {
   targets() { return []; }
   traceValue() { return null; }
   callTurn() { return ''; }
+  botStop() { return false; }               // true: a bot ends its visit now (keeps what it has)
   get dartsPerVisit() { return 3; }
 
   emit(type, data = {}) { this.events.push({ type, ...data }); }
@@ -160,6 +161,8 @@ export class Game {
   /** person index throwing for side i right now */
   thrower(i = this.s.cur) { return this.s.people ? this.s.players[i].members[this.s.up[i]] : i; }
   throwerName(i = this.s.cur) { return this.people[this.thrower(i)].name; }
+  /** bot level of whoever throws for side i, or '' for a person */
+  botOf(i = this.s.cur) { return this.people[this.thrower(i)].bot || ''; }
   /** side of person k */
   sideOf(k) { return this.s.people ? this.s.players.findIndex((p) => p.members.includes(k)) : k; }
   /** stats of whoever throws for side i */
