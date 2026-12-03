@@ -159,7 +159,7 @@ The Autodarts board client is signed in and turned into a boot service from its 
 autodarts
 ```
 
-Sign in / link your board, then open the **Service** section and install the service. Afterwards the board manager runs at every boot on `http://dartbox.local:3180/` – calibrate your cameras there.
+`autodarts` opens a text screen in the terminal (not the web page). Sign in / link your board there, then open its **Service** section and install the service. Afterwards the board manager runs at every boot on `http://dartbox.local:3180/` – calibrate your cameras there.
 
 ### 4. Reboot
 
@@ -311,7 +311,7 @@ Your data: `/var/lib/dartbox/playroom/` (players and statistics) – back it up 
 | Installer image stops at *Configure the network* with "Invalid passphrase" | No cable link was found, so the installer tried the WiFi card without a password. Plug the cable in (check the router end and the port LEDs) and start again, or build the image with `--wifi-ssid` / `--wifi-password`. |
 | `»user« ist nicht in der sudoers-Datei` / *not in the sudoers file* | Use the `su - -c "…"` variant of the command (root password). After the first install your user is in the `sudo` group (log out and in again). |
 | `useradd: command not found` with `su -c` | Use `su - -c` (with the dash) – it loads root's full PATH. |
-| Board manager `:3180` refuses the connection | The Autodarts service isn't installed or running: log in as your user, run `autodarts`, install the service in its **Service** section. Check with `systemctl --user status autodarts`. |
+| Board manager `:3180` refuses the connection | The Autodarts service isn't installed or running: log in as your user, run `autodarts`, install the service in its **Service** section (in the terminal screen, not the web page). Check with `systemctl --user status autodarts`. |
 | `autodarts` exits immediately without output | It needs a real terminal: use `ssh -t …` or log in directly on the box. Try `autodarts --help`. |
 | Playroom says *Board offline* | Board manager not running (see above). You can always use the keypad or your phone. |
 | Board hangs in takeout / needs calibrating | Playroom → tap the board chip → **Reset** or **Calibrate** (take the darts out first). |

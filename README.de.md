@@ -39,7 +39,7 @@ Die Box hat den Benutzer `darts` mit dem Startpasswort `dartbox` (beim ersten Lo
    su - -c "bash $PWD/get.sh --user $USER"
    ```
    Das installiert alles – auch den Autodarts-Client und die Caller-Stimmen.
-3. **Autodarts einmalig verbinden:** ab- und wieder anmelden, dann `autodarts` starten, anmelden/Board verknüpfen und im Bereich **Service** den Dienst installieren.
+3. **Autodarts einmalig verbinden:** ab- und wieder anmelden, dann `autodarts` starten – es öffnet eine Textoberfläche im Terminal (nicht die Webseite) –, dort anmelden/Board verknüpfen und im Bereich **Service** den Dienst installieren.
 4. `sudo reboot`
 
 **Sprache:** folgt dem Browser. Für die ganze Box fest auf Deutsch: in `/etc/dartbox/dartbox.conf` `LANGUAGE=de` setzen. Pro Gerät: Playroom → ⚙ Einstellungen → Sprache.
@@ -63,7 +63,7 @@ Neue Versionen erscheinen im Hub unter **System** mit den Neuigkeiten. **Update*
 | Problem | Lösung |
 |---|---|
 | „nicht in der sudoers-Datei“ | Die `su - -c "…"`-Variante nehmen (root-Passwort). Nach der Installation darf dein Benutzer sudo (neu anmelden). |
-| Board Manager `:3180` nicht erreichbar | Autodarts-Dienst fehlt: `autodarts` starten → **Service** → installieren. |
+| Board Manager `:3180` nicht erreichbar | Autodarts-Dienst fehlt: `autodarts` starten → in der Terminal-Oberfläche **Service** → installieren. |
 | Board hängt beim Darts-Ziehen / muss kalibriert werden | Im Playroom den Board-Chip antippen → **Zurücksetzen** bzw. **Kalibrieren** (vorher Darts ziehen). |
 | `dartbox.local` geht nicht | IP-Adresse nehmen, oder mit Schrägstrich tippen: `dartbox.local/`. Bei einer FRITZ!Box klappt meist auch `http://dartbox/`. |
 | Kein Ton am Fernseher | Playroom → ⚙ Einstellungen (Töne/Caller an, Lautstärke), Ton am TV über HDMI/DP prüfen, nach der Installation einmal neu starten. |

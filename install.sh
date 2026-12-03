@@ -221,7 +221,8 @@ if [ "$WITH_AUTODARTS" = 1 ] && [ "$UPDATE_MODE" = 0 ]; then
         loginctl enable-linger "$OWNER_USER"
         if [ ! -f "$UHOME/.config/systemd/user/autodarts.service" ]; then
             TODO+=("Set up Autodarts (one time): log in as '$OWNER_USER' via ssh, run  autodarts ,
-     sign in / link your board, then open its 'Service' section and install the service.
+     in the screen it shows in the terminal (not the web page): sign in / link your board,
+     then open its 'Service' section and install the service.
      After that the board manager (http://$HOSTNAME_NEW.local:3180/) starts at every boot.")
         else
             echo "==> Autodarts: boot service already set up"

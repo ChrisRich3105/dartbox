@@ -53,7 +53,8 @@ cat > /etc/motd <<EOF
 
   Dartbox is installed. One step is left (needs you, once):
     1. run:  autodarts
-    2. sign in / link your board, open its "Service" section and install the service.
+    2. in the screen it shows in the terminal: sign in / link your board,
+       open its "Service" section and install the service.
   Then open http://${HOSTNAME_NEW}.local/ in a browser.
 
 EOF
