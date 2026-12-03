@@ -20,6 +20,9 @@
 #   --timeout SECONDS  start the install by itself after this time; 0 = wait for Enter (default).
 #                      Use a timeout only for media that is removed after the install.
 #   --kernel-args STR  extra kernel arguments (e.g. console=ttyS0,115200n8 for a serial console)
+#   --wifi-ssid NAME   install over this WiFi (WPA/WPA2) when no network cable is plugged in;
+#   --wifi-password P  needs both. Without them the installer needs a network cable.
+#                      The password is stored readable on the image - don't share such an image.
 #
 # WARNING: the image ERASES the first internal disk of the PC it is started on.
 set -euo pipefail
@@ -37,6 +40,8 @@ KEYMAP=de
 TIMEZONE=Europe/Berlin
 TIMEOUT=0
 KERNEL_ARGS=""
+WIFI_SSID=""
+WIFI_PASSWORD=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --iso) ISO="$2"; shift ;;
@@ -50,6 +55,8 @@ while [ $# -gt 0 ]; do
         --timezone) TIMEZONE="$2"; shift ;;
         --timeout) TIMEOUT="$2"; shift ;;
         --kernel-args) KERNEL_ARGS="$2"; shift ;;
+        --wifi-ssid) WIFI_SSID="$2"; shift ;;
+        --wifi-password) WIFI_PASSWORD="$2"; shift ;;
         -h|--help) sed -n '2,/^# WARNING/p' "$0"; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
     esac
@@ -66,6 +73,12 @@ die() { echo "Error: $*" >&2; exit 1; }
 [[ "$TIMEOUT" =~ ^[0-9]+$ ]] || die "invalid --timeout"
 [[ "$KERNEL_ARGS" =~ ^[A-Za-z0-9_=,.:/\ -]*$ ]] || die "invalid --kernel-args"
 [ -n "$PASSWORD" ] || die "empty --password"
+if [ -n "$WIFI_SSID$WIFI_PASSWORD" ]; then
+    [ -n "$WIFI_SSID" ] && [ -n "$WIFI_PASSWORD" ] || die "--wifi-ssid and --wifi-password go together"
+    [ "${#WIFI_SSID}" -le 32 ] && [[ "$WIFI_SSID" != *$'
+'* ]] || die "invalid --wifi-ssid (1-32 characters)"
+    [ "${#WIFI_PASSWORD}" -ge 8 ] && [ "${#WIFI_PASSWORD}" -le 63 ] && [[ "$WIFI_PASSWORD" =~ ^[[:print:]]+$ ]]         || die "invalid --wifi-password (WPA: 8-63 printable characters)"
+fi
 for tool in xorriso cpio gzip curl openssl; do
     command -v "$tool" >/dev/null || die "'$tool' is missing (apt install xorriso cpio curl openssl)"
 done
@@ -106,6 +119,19 @@ sed -e "s|@@LOCALE@@|$LOCALE|g" -e "s|@@KEYMAP@@|$KEYMAP|g" -e "s|@@TIMEZONE@@|$
     -e "s|@@PASSWORD_HASH@@|$(printf '%s' "$HASH" | sed 's/[&|\\]/\\&/g')|g" \
     image/preseed.cfg.in > "$INITRD/preseed.cfg"
 if grep -q '@@' "$INITRD/preseed.cfg"; then die "unfilled placeholder in the preseed file"; fi
+if [ -n "$WIFI_SSID" ]; then
+    # used only when no cable has a link; the installed system gets it too (Dartbox moves it to NetworkManager)
+    cat >> "$INITRD/preseed.cfg" <<EOF
+
+# WiFi (--wifi-ssid): answers for the wireless questions netcfg asks when no cable has a link
+d-i netcfg/wireless_show_essids select manual
+d-i netcfg/wireless_essid string $WIFI_SSID
+d-i netcfg/wireless_essid_again string $WIFI_SSID
+d-i netcfg/wireless_security_type select wpa
+d-i netcfg/wireless_wpa string $WIFI_PASSWORD
+EOF
+    chmod 600 "$INITRD/preseed.cfg"
+fi
 cp image/select-disk.sh "$INITRD/select-disk.sh"
 cp image/late-command.sh "$INITRD/late-command.sh"
 cp image/dartbox-firstboot "$INITRD/dartbox-firstboot"
@@ -121,6 +147,9 @@ tar --exclude=.git --exclude='*.iso' -cf - . | tar -xf - -C "$WORK/src"
 
 # ---------------------------------------------------------------- boot menus (BIOS and UEFI)
 ARGS="auto=true priority=critical $KERNEL_ARGS"
+NET_HINT="needs a network cable"
+[ -z "$WIFI_SSID" ] || NET_HINT="cable or WiFi $WIFI_SSID"
+NET_HINT=$(printf '%s' "$NET_HINT" | tr -c 'A-Za-z0-9 ._()+-' '_')   # keep the boot menu syntax intact
 AFTER="--- quiet $KERNEL_ARGS"
 cat > "$WORK/isolinux.cfg" <<EOF
 default vesamenu.c32
@@ -129,7 +158,7 @@ timeout $((TIMEOUT * 10))
 menu title Dartbox installer
 
 label dartbox
-  menu label ^Install Dartbox (ERASES the whole internal disk)
+  menu label ^Install Dartbox (ERASES the whole internal disk, $NET_HINT)
   menu default
   kernel /install.amd/vmlinuz
   append $ARGS initrd=/install.amd/initrd.gz,/dartbox/initrd.gz $AFTER
@@ -145,7 +174,7 @@ cat > "$WORK/grub.cfg" <<EOF
 set default=0
 set timeout=$GRUB_TIMEOUT
 
-menuentry --hotkey=i 'Install Dartbox (ERASES the whole internal disk)' {
+menuentry --hotkey=i 'Install Dartbox (ERASES the whole internal disk, $NET_HINT)' {
     linux /install.amd/vmlinuz $ARGS $AFTER
     initrd /install.amd/initrd.gz /dartbox/initrd.gz
 }

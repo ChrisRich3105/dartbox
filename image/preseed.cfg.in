@@ -9,8 +9,12 @@ d-i clock-setup/utc boolean true
 d-i time/zone string @@TIMEZONE@@
 d-i clock-setup/ntp boolean true
 
-# Network: wired, DHCP
+# Network: wired, DHCP. "auto" takes the first interface with a cable link; netcfg only
+# waits 3 s for that by default - too short for many Realtek NICs, and without a link it
+# falls back to the WiFi card and fails ("Invalid passphrase", the WiFi questions are
+# skipped at priority=critical). WiFi answers are appended by build-iso.sh --wifi-ssid.
 d-i netcfg/choose_interface select auto
+d-i netcfg/link_wait_timeout string 20
 d-i netcfg/dhcp_timeout string 60
 d-i netcfg/get_hostname string @@HOSTNAME@@
 d-i netcfg/get_domain string

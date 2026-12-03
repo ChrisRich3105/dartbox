@@ -85,7 +85,7 @@ Switch between them any time from the hub. To make the playroom the start page o
 Every [release](https://github.com/ChrisRich3105/dartbox/releases/latest) has a ready-made installer image, `dartbox-<version>-amd64.iso` – the official Debian installer with Dartbox built in. No command line needed for installing:
 
 1. Write the ISO to a USB stick (e.g. with [balenaEtcher](https://etcher.balena.io/)).
-2. Plug in the **network cable**, boot the PC from the stick (**F12** on the Wyse) and choose **Install Dartbox**.
+2. Plug in the **network cable** (the router end too), boot the PC from the stick (**F12** on the Wyse) and choose **Install Dartbox**. No cable possible? Build your own image with `--wifi-ssid` / `--wifi-password` (below).
 3. ⚠️ **This erases the first internal disk** (never the stick). The PC installs by itself and **powers off** after a few minutes – remove the stick and switch it on again.
 4. The first start finishes the setup on its own (about 10–20 minutes, needs internet) and reboots into Dartbox. Then continue with [3. Connect Autodarts](#3-connect-autodarts-one-time-needs-you).
 
@@ -97,6 +97,8 @@ The box has the user `darts` with the start password `dartbox` (you must choose 
 sudo apt install xorriso cpio curl openssl
 bash image/build-iso.sh --user darts --password secret --keymap us --timezone Europe/London
 ```
+
+No network cable at the box? Add `--wifi-ssid "My WiFi" --wifi-password "…"`: the installer then uses that WiFi when no cable has a link, and the finished box keeps it (the password is stored readable on the image – don't pass such an image on).
 
 `bash image/build-iso.sh --help` lists all options (hostname, locale, automatic start after a timeout, …). It downloads the current Debian netinst ISO, checks its checksum and adds the unattended install and the Dartbox files of your checkout.
 </details>
@@ -306,6 +308,7 @@ Your data: `/var/lib/dartbox/playroom/` (players and statistics) – back it up 
 
 | Problem | Fix |
 |---|---|
+| Installer image stops at *Configure the network* with "Invalid passphrase" | No cable link was found, so the installer tried the WiFi card without a password. Plug the cable in (check the router end and the port LEDs) and start again, or build the image with `--wifi-ssid` / `--wifi-password`. |
 | `»user« ist nicht in der sudoers-Datei` / *not in the sudoers file* | Use the `su - -c "…"` variant of the command (root password). After the first install your user is in the `sudo` group (log out and in again). |
 | `useradd: command not found` with `su -c` | Use `su - -c` (with the dash) – it loads root's full PATH. |
 | Board manager `:3180` refuses the connection | The Autodarts service isn't installed or running: log in as your user, run `autodarts`, install the service in its **Service** section. Check with `systemctl --user status autodarts`. |
