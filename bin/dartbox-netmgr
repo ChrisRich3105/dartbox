@@ -6,7 +6,14 @@ power button, USB reset) only drop request files into /run/dartbox/requests/:
 
     {"action": "connect", "ssid": "...", "password": "...", "security": "...", "hidden": false}
     {"action": "hotspot"}          -> enter setup mode until a network is configured or reboot
-    {"action": "forget_all"}       -> delete all saved WiFi networks, enter setup mode
+    {"action": "forget_all"}       -> delete all saved WiFi networks, cable back to automatic IP, setup mode
+    {"action": "ipconfig", "uuid": "...", "settings": {...}}   -> IP settings of a profile (see dartbox_net);
+                                      an active connection must be confirmed within 2 minutes ("ipconfirm"),
+                                      otherwise (or on "iprevert", or after a restart) the old settings return
+    {"action": "netprefs", "wifi_off_on_cable": bool}           -> network options
+
+It also counts the box's traffic (dartbox_net.TrafficMeter) and, if wanted, keeps WiFi off
+while a network cable is connected.
 
 State machine (checked every few seconds):
     forced hotspot              -> hotspot up
@@ -18,15 +25,20 @@ State machine (checked every few seconds):
 import glob
 import json
 import os
+import signal
 import sys
 import time
 
 sys.path.insert(0, "/usr/local/lib/dartbox")
 from dartbox_common import (  # noqa: E402
     FORCE_HOTSPOT, HOTSPOT_CON, LAST_ERROR, RUN_DIR, SCAN_CACHE, STATUS_FILE,
-    ensure_dirs, forget_all_wifi, hotspot_active, load_config, log, nm_split,
-    online_connection, remove, run, saved_wifi_connections, scan_networks,
+    active_connections, ensure_dirs, forget_all_wifi, hotspot_active, load_config, log, nm_split,
+    online_connection, read_json, remove, run, saved_wifi_connections, scan_networks,
     touch, wifi_iface, wifi_mac_suffix, write_json,
+)
+from dartbox_net import (  # noqa: E402
+    CONFIRM_SECONDS, IP_PENDING, PENDING_CON as NET_PENDING_CON, TrafficMeter, ipconfig_args, load_prefs,
+    read_profile, restore_args, save_prefs, validate_ipconfig, write_pending,
 )
 
 REQ_DIR = os.path.join(RUN_DIR, "requests")
@@ -41,6 +53,9 @@ class NetMgr:
         self.hotspot_since = None
         self.last_retry = time.monotonic()
         self.mode = "starting"
+        self.traffic = TrafficMeter()
+        self.pending = read_json(IP_PENDING, None)      # unconfirmed IP change (survives a restart -> reverted)
+        self.wifi_parked = None                         # WiFi switched off because of the cable (None = unknown)
 
     # ------------------------------------------------------------------ helpers
     @property
@@ -74,6 +89,7 @@ class NetMgr:
             "hotspot_address": self.cfg["HOTSPOT_ADDRESS"],
             "forced": os.path.exists(FORCE_HOTSPOT),
             "saved_networks": saved_wifi_connections(),
+            "wifi_parked": self.wifi_parked is True,
             "time": time.time(),
         })
 
@@ -183,6 +199,97 @@ class NetMgr:
         self.start_hotspot()
         return False
 
+    # ------------------------------------------------------------------ IP settings
+    def active_uuids(self):
+        _, out, _ = run(["nmcli", "-t", "-f", "UUID", "connection", "show", "--active"])
+        return set(out.split())
+
+    def apply_ipconfig(self, uuid, settings):
+        """Apply IP settings to a profile. An active connection is re-activated and has to be
+        confirmed within CONFIRM_SECONDS, otherwise the old settings come back."""
+        remove(LAST_ERROR)
+        settings, err = validate_ipconfig(settings)
+        if err:
+            return self.ip_error(err)
+        if self.pending:
+            self.revert_ipconfig("replaced by new settings")
+        created = False
+        if uuid.startswith("new:"):                     # cable without a profile yet
+            dev = uuid[4:]
+            rc, _, err = run(["nmcli", "connection", "add", "type", "ethernet", "ifname", dev,
+                              "con-name", "dartbox-ethernet", "connection.autoconnect", "yes"])
+            if rc != 0:
+                return self.ip_error(f"Could not create a profile for {dev}: {err.strip()}")
+            _, uuid, _ = run(["nmcli", "-g", "connection.uuid", "connection", "show", "dartbox-ethernet"])
+            uuid = uuid.strip().splitlines()[-1] if uuid.strip() else ""
+            created = True
+        _, name, _ = run(["nmcli", "-g", "connection.id", "connection", "show", uuid])
+        name = name.strip() or uuid
+        old = read_profile(uuid)
+        was_active = uuid in self.active_uuids()
+        log("IP settings for", name, settings)
+        rc, _, err = run(["nmcli", "connection", "modify", uuid, *ipconfig_args(settings)])
+        if rc != 0:
+            if created:
+                run(["nmcli", "connection", "delete", uuid])
+            return self.ip_error(f"Could not change {name}: {err.strip()}")
+        if not was_active and not created:
+            return                                          # takes effect at the next connect
+        t = self.cfg["RETRY_TIMEOUT"]
+        rc, _, err = run(["nmcli", "--wait", t, "connection", "up", uuid], timeout=int(t) + 10)
+        if rc != 0 and not was_active:
+            return                                          # e.g. no cable plugged in: settings stay for later
+        self.pending = {"uuid": uuid, "name": name, "restore": None if created else restore_args(old),
+                        "deadline": time.time() + CONFIRM_SECONDS}
+        write_pending(self.pending)
+        if rc != 0:
+            self.revert_ipconfig(f"the connection did not come up ({err.strip() or 'unknown error'})")
+
+    def revert_ipconfig(self, why, report=True):
+        p, self.pending = self.pending, None
+        write_pending(None)
+        if not p:
+            return
+        log("restoring IP settings of", p.get("name"), "-", why)
+        if p.get("restore") is None:
+            run(["nmcli", "connection", "delete", p["uuid"]])
+        else:
+            run(["nmcli", "connection", "modify", p["uuid"], *p["restore"]])
+            t = self.cfg["RETRY_TIMEOUT"]
+            run(["nmcli", "--wait", t, "connection", "up", p["uuid"]], timeout=int(t) + 10)
+        if report:
+            self.ip_error(f"The previous IP settings of '{p.get('name')}' were restored: {why}.")
+
+    def ip_error(self, msg):
+        log(msg)
+        with open(LAST_ERROR, "w") as f:
+            f.write(msg)
+
+    def reset_wired_ip(self):
+        """Recovery (power button / USB reset): cable profiles back to automatic addresses."""
+        _, out, _ = run(["nmcli", "-t", "-f", "UUID,TYPE", "connection", "show"])
+        for line in out.splitlines():
+            uuid, typ = (nm_split(line) + [""])[:2]
+            if typ in ("802-3-ethernet", "ethernet"):
+                run(["nmcli", "connection", "modify", uuid, "ipv4.method", "auto", "ipv4.addresses", "",
+                     "ipv4.gateway", "", "ipv4.dns", "", "ipv4.ignore-auto-dns", "no", "ipv6.method", "auto"])
+
+    def park_wifi(self):
+        """Option 'WiFi off while a cable is connected': less traffic on the home WiFi."""
+        active = active_connections()
+        cable = any(t in ("802-3-ethernet", "ethernet") for _, t, _ in active)
+        wifi_client = any(t in ("802-11-wireless", "wifi") and n not in (HOTSPOT_CON, NET_PENDING_CON) for n, t, _ in active)
+        if load_prefs()["wifi_off_on_cable"] and cable:
+            if wifi_client:
+                log("cable connected - switching WiFi off")
+                run(["nmcli", "device", "disconnect", self.iface])
+                self.wifi_parked = True
+        elif self.wifi_parked is not False:
+            run(["nmcli", "device", "set", self.iface, "autoconnect", "yes"])
+            if self.wifi_parked:
+                log("WiFi back on")
+            self.wifi_parked = False
+
     # ------------------------------------------------------------------ requests
     def handle_requests(self):
         for path in sorted(glob.glob(os.path.join(REQ_DIR, "*.json"))):
@@ -202,7 +309,18 @@ class NetMgr:
             elif action == "forget_all":
                 self.stop_hotspot()
                 forget_all_wifi()
+                self.reset_wired_ip()
                 touch(FORCE_HOTSPOT)
+            elif action == "ipconfig" and req.get("uuid") and isinstance(req.get("settings"), dict):
+                self.apply_ipconfig(req["uuid"], req["settings"])
+            elif action == "ipconfirm" and self.pending:
+                log("IP settings confirmed for", self.pending.get("name"))
+                self.pending = None
+                write_pending(None)
+            elif action == "iprevert" and self.pending:
+                self.revert_ipconfig("restored on request", report=False)
+            elif action == "netprefs":
+                save_prefs({"wifi_off_on_cable": bool(req.get("wifi_off_on_cable"))})
             elif action == "rescan" and hotspot_active():
                 # Many WiFi chips cannot scan while in AP mode: drop AP for a moment.
                 self.stop_hotspot()
@@ -211,11 +329,19 @@ class NetMgr:
 
     # ------------------------------------------------------------------ main loop
     def tick(self):
+        try:
+            self.traffic.tick()
+        except Exception as e:  # counting must never stop the network handling
+            log("traffic:", e)
+        if self.pending and time.time() > self.pending.get("deadline", 0):
+            self.revert_ipconfig("not confirmed within 2 minutes")
         self.iface = self.iface or wifi_iface()
         if not self.iface:
             self.mode = "no-wifi-adapter"
+            self.handle_requests()
             return
         self.handle_requests()
+        self.park_wifi()
         now = time.monotonic()
         online = online_connection()
         hs = hotspot_active()
@@ -249,6 +375,13 @@ class NetMgr:
         os.makedirs(REQ_DIR, exist_ok=True)
         os.chmod(REQ_DIR, 0o700)
         log("dartbox-netmgr started")
+        if self.pending:                                # restarted before the change was confirmed
+            self.revert_ipconfig("the box restarted before the change was confirmed")
+
+        def stop(*_):
+            self.traffic.tick(force=True)
+            sys.exit(0)
+        signal.signal(signal.SIGTERM, stop)
         while True:
             try:
                 self.tick()

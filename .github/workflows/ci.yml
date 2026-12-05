@@ -19,5 +19,7 @@ jobs:
           node-version: "20"
       - name: Static checks (Python, shell, JSON, VERSION)
         run: bash tests/check-scripts.sh
+      - name: Network module tests (traffic counting, IP settings)
+        run: python3 tests/test-net.py
       - name: Game engine tests
         run: node tests/run-engine-tests.mjs

@@ -198,7 +198,7 @@ sudo reboot
 |---|---|
 | **Home** | Tiles for *Autodarts*, *Board manager* and *Local playroom*. On a phone, **Show on the dartbox screen** switches what the monitor shows (Autodarts / board manager / playroom / hub / reload). |
 | **Board** | The Autodarts board manager (cameras, calibration). |
-| **WiFi** | Connect to a network, setup mode, forget all networks. |
+| **Network** | Cable and WiFi at a glance: addresses, gateway, DNS, WiFi signal (dBm), band, channel and speed, cable link speed. **Data used by the box** – today, yesterday, this month, last 30 days, live rate and a chart per day (30 days) or hour (48 hours). Connect to a WiFi, setup mode, forget all networks. **IP settings** per connection: automatic (DHCP) or a fixed address, own DNS servers, IPv6 on/off – a change to the active connection must be confirmed within 2 minutes, otherwise the old settings come back by themselves. Option: **switch WiFi off while a cable is connected**. |
 | **System** | Installed version, updates with release notes, rollback. |
 
 On the box's own screen, every page has a small **🎯** button bottom-left that brings you back to the hub (on the playroom, use the *Hub* link at the top instead – the 🎯 would cover the keypad).
@@ -337,6 +337,7 @@ Your data: `/var/lib/dartbox/playroom/` (players and statistics) – back it up 
 | `»user« ist nicht in der sudoers-Datei` / *not in the sudoers file* | Debian was installed with a root password: use path B (`su -`, root password). After the Dartbox install your user is in the `sudo` group (log out and in again). |
 | `ssh: connect to host … Connection refused` | *SSH server* wasn't ticked when Debian was installed. On the box: `su -c "apt install -y openssh-server"` (or with `sudo`) – or simply install Dartbox, which adds it. |
 | `useradd: command not found` with `su -c` | Use `su - -c` (with the dash) – it loads root's full PATH. |
+| Box unreachable after setting a fixed IP | Without confirmation the old settings come back after 2 minutes (also after a restart). Still stuck: press the power button 5× (or a USB stick with `dartbox-reset`) – it forgets the WiFi networks **and** sets the cable connection back to automatic; or plug a monitor in and use the hub on the box. |
 | Board manager `:3180` refuses the connection | The Autodarts service isn't installed or running: log in as your user, run `autodarts`, install the service in its **Service** section (in the terminal screen, not the web page). Check with `systemctl --user status autodarts`. |
 | `autodarts` exits immediately without output | It needs a real terminal: use `ssh -t …` or log in directly on the box. Try `autodarts --help`. |
 | Playroom says *Board offline* | Board manager not running (see above). You can always use the keypad or your phone. |

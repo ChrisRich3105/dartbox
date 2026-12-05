@@ -118,7 +118,7 @@ echo "==> Files"
 install -d /usr/local/lib/dartbox /usr/local/share/dartbox /etc/dartbox /var/lib/dartbox
 [ -n "$OWNER_USER" ] && echo "$OWNER_USER" > /etc/dartbox/owner
 install -m 644 VERSION release.conf /usr/local/share/dartbox/
-install -m 644 lib/dartbox_common.py /usr/local/lib/dartbox/
+install -m 644 lib/dartbox_common.py lib/dartbox_net.py /usr/local/lib/dartbox/
 install -m 644 webui/index.html /usr/local/share/dartbox/
 install -d /usr/local/share/dartbox/kiosk-extension
 install -m 644 kiosk-extension/* /usr/local/share/dartbox/kiosk-extension/

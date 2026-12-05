@@ -63,6 +63,34 @@
   a.coffee { display:inline-block; padding:8px 14px; border-radius:8px; background:#ffdd00; color:#000; font-weight:700; text-decoration:none; }
   .framebar { display:flex; gap:12px; align-items:center; padding:8px 16px; font-size:14px; border-bottom:1px solid var(--line); }
   iframe { flex:1; width:100%; border:0; background:var(--bg); }
+  /* network tab */
+  .dev { border-top:1px solid var(--line); padding:10px 0 6px; } .dev:first-child { border-top:0; }
+  .dev h3 { font-size:15px; margin:0 0 4px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .dev .row span:last-child { text-align:right; overflow-wrap:anywhere; }
+  .kv { display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:8px; margin:10px 0 12px; }
+  .kv div { background:#262a31; border-radius:10px; padding:8px 10px; }
+  .kv b { display:block; font-size:18px; font-variant-numeric:tabular-nums; }
+  .kv small { color:var(--mut); font-variant-numeric:tabular-nums; }
+  .seg { display:inline-flex; background:#262a31; border-radius:8px; padding:2px; }
+  .seg button { background:transparent; color:var(--mut); padding:5px 12px; font-size:13px; }
+  .seg button.on { background:#3a3f48; color:var(--fg); }
+  .legend { display:flex; gap:14px; font-size:13px; color:var(--mut); margin:8px 0 4px; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:5px; vertical-align:-1px; }
+  .bars { position:relative; height:180px; }
+  .bars svg { display:block; }
+  .bars .tip { position:absolute; pointer-events:none; background:#0e1013; border:1px solid var(--line); border-radius:8px; padding:6px 9px; font-size:13px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  details.tbl summary { cursor:pointer; color:var(--mut); font-size:13px; margin-top:6px; }
+  details.tbl table { width:100%; border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums; }
+  details.tbl td, details.tbl th { padding:3px 6px; border-bottom:1px solid var(--line); text-align:right; } details.tbl td:first-child, details.tbl th:first-child { text-align:left; }
+  .tblwrap { max-height:240px; overflow:auto; }
+  label.radio { display:flex; gap:8px; align-items:center; margin:6px 0; cursor:pointer; }
+  label.radio input, label.chk input { width:auto; margin:0; }
+  label.chk { display:flex; gap:10px; align-items:flex-start; cursor:pointer; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:0 12px; }
+  select { width:100%; padding:11px; margin:6px 0 10px; border-radius:8px; border:1px solid #3a3f48; background:#121418; color:var(--fg); font:inherit; font-size:16px; }
+  .banner.warn { background:#3d2a05; border-color:#a36b00; }
+  .small { font-size:13px; }
+  @media (max-width:520px) { .grid2 { grid-template-columns:1fr; } }
 </style>
 </head>
 <body>
@@ -71,7 +99,7 @@
   <nav>
     <a href="#home" data-tab="home">Home</a>
     <a href="#board" data-tab="board">Board</a>
-    <a href="#wifi" data-tab="wifi">WiFi</a>
+    <a href="#wifi" data-tab="wifi">Network</a>
     <a href="#system" data-tab="system">System <span id="updDot" class="dot" hidden></span></a>
   </nav>
   <span id="mode" class="pill offline">…</span>
@@ -179,6 +207,22 @@
     <div class="row"><span class="mut">Network</span><span id="conn2">–</span></div>
     <div class="row" id="hsrow"><span class="mut">Setup hotspot</span><span id="hs">–</span></div>
     <div id="error" class="err"></div>
+    <div id="devs"></div>
+  </div>
+
+  <div class="card banner warn" id="ippend" hidden>
+    <div class="grow"><b id="ippend-title"></b><br><span class="mut" id="ippend-sub"></span></div>
+    <div class="btns"><button onclick="ipConfirm(true)">Keep</button><button class="sec" onclick="ipConfirm(false)">Restore now</button></div>
+  </div>
+
+  <div class="card" id="trafficcard">
+    <div class="row"><h2 style="margin:0">Data used by the box</h2><span class="mut small" id="tr-live"></span></div>
+    <div class="kv" id="tr-tiles"></div>
+    <div class="row" style="align-items:center"><div class="legend"><span><i style="background:#3987e5"></i><span>Download</span></span><span><i style="background:#d95926"></i><span>Upload</span></span></div>
+      <div class="seg"><button id="tr-days" class="on" onclick="trafficMode('days')">30 days</button><button id="tr-hours" onclick="trafficMode('hours')">48 hours</button></div></div>
+    <div class="bars" id="tr-chart"></div>
+    <details class="tbl"><summary>Show values</summary><div class="tblwrap" id="tr-table"></div></details>
+    <p class="mut small" id="tr-note"></p>
   </div>
 
   <div class="card">
@@ -195,6 +239,36 @@
 
   <div class="card" id="msg" hidden></div>
 
+  <div class="card" id="ipcard">
+    <h2>IP settings</h2>
+    <label>Connection<select id="ip-prof" onchange="ipFill()"></select></label>
+    <label class="radio"><input type="radio" name="ipm" value="auto" onchange="ipShow()"> <span>Automatic (DHCP from the router)</span></label>
+    <label class="radio"><input type="radio" name="ipm" value="manual" onchange="ipShow()"> <span>Fixed address</span></label>
+    <div id="ip-fixed">
+      <div class="grid2">
+        <label>IP address<input id="ip-addr" inputmode="decimal" placeholder="192.168.178.50" autocomplete="off"></label>
+        <label>Subnet mask<select id="ip-prefix"></select></label>
+        <label>Gateway (router)<input id="ip-gw" inputmode="decimal" placeholder="192.168.178.1" autocomplete="off"></label>
+      </div>
+      <p class="mut small" style="margin:0 0 10px">Pick an address outside the router's DHCP range. Often easier: keep <i>Automatic</i> and tell the router to always give the box the same address (FRITZ!Box: Heimnetz → Netzwerk → the box → "Diesem Netzwerkgerät immer die gleiche IPv4-Adresse zuweisen").</p>
+    </div>
+    <label class="radio" id="ip-dnsauto-row"><input type="checkbox" id="ip-dnsauto" onchange="ipShow()"> <span>DNS servers from the router</span></label>
+    <div class="grid2" id="ip-dns">
+      <label>DNS server<input id="ip-dns1" inputmode="decimal" placeholder="192.168.178.1" autocomplete="off"></label>
+      <label>Second DNS server <span class="mut">(optional)</span><input id="ip-dns2" inputmode="decimal" placeholder="1.1.1.1" autocomplete="off"></label>
+    </div>
+    <label class="radio"><input type="checkbox" id="ip-v6"> <span>Use IPv6</span></label>
+    <div class="btns" style="margin-top:10px"><button onclick="ipSave()">Save</button><button class="sec" id="ip-cur" onclick="ipCurrent()">Use current address</button></div>
+    <div id="ip-msg" class="small" style="margin-top:8px"></div>
+  </div>
+
+  <div class="card">
+    <h2>Options</h2>
+    <label class="chk"><input type="checkbox" id="opt-park" onchange="setPark()"> <span><b>Switch WiFi off while a network cable is connected</b><br>
+      <span class="mut small">Keeps the box off your WiFi when it has a cable – less traffic on the WiFi, and no second path. WiFi comes back by itself when the cable is unplugged.</span>
+      <span class="small" id="opt-park-now"></span></span></label>
+  </div>
+
   <div class="card">
     <h2>Maintenance</h2>
     <p class="mut">Setup mode starts the hotspot until a network is configured or the box is rebooted.</p>
@@ -202,6 +276,7 @@
       <button class="sec" onclick="post('/api/hotspot','Switching to setup mode…')">Setup mode</button>
       <button class="danger" onclick="if(confirm(t('Delete all saved WiFi networks?'))) post('/api/forget','All WiFi networks deleted, hotspot starting…')">Forget all WiFi</button>
     </div>
+    <p class="mut small">"Forget all WiFi" (also: power button 5×) also sets the cable connection back to automatic addresses – the way back if a fixed address doesn't work.</p>
   </div>
 </main>
 
@@ -262,6 +337,36 @@ const DE = {
   'The box makes a backup first and goes back automatically if the new version does not pass its self-test. A game in progress may be interrupted.': 'Die Box macht vorher ein Backup und kehrt automatisch zurück, wenn die neue Version den Selbsttest nicht besteht. Ein laufendes Spiel kann unterbrochen werden.',
   'Could not start the update': 'Update konnte nicht gestartet werden', 'Go back to version {v}?': 'Zurück auf Version {v}?',
   'Settings, players and statistics are kept.': 'Einstellungen, Spieler und Statistik bleiben erhalten.', 'Could not start the rollback': 'Rollback konnte nicht gestartet werden',
+  // network tab
+  'Keep': 'Behalten', 'Restore now': 'Jetzt zurücksetzen', 'Data used by the box': 'Datenverbrauch der Box', 'Download': 'Download', 'Upload': 'Upload',
+  '30 days': '30 Tage', '48 hours': '48 Stunden', 'Show values': 'Werte anzeigen', 'IP settings': 'IP-Einstellungen', 'Connection': 'Verbindung',
+  'Automatic (DHCP from the router)': 'Automatisch (DHCP vom Router)', 'Fixed address': 'Feste Adresse', 'Subnet mask': 'Subnetzmaske', 'Gateway (router)': 'Gateway (Router)',
+  "Pick an address outside the router's DHCP range. Often easier: keep": 'Wähle eine Adresse außerhalb des DHCP-Bereichs des Routers. Oft einfacher:',
+  'and tell the router to always give the box the same address (FRITZ!Box: Heimnetz → Netzwerk → the box → "Diesem Netzwerkgerät immer die gleiche IPv4-Adresse zuweisen").':
+    'lassen und im Router einstellen, dass die Box immer dieselbe Adresse bekommt (FRITZ!Box: Heimnetz → Netzwerk → die Box → „Diesem Netzwerkgerät immer die gleiche IPv4-Adresse zuweisen“).',
+  'Automatic': 'Automatisch', 'DNS servers from the router': 'DNS-Server vom Router', 'DNS server': 'DNS-Server', 'Second DNS server': 'Zweiter DNS-Server', '(optional)': '(optional)',
+  'Use IPv6': 'IPv6 verwenden', 'Save': 'Speichern', 'Use current address': 'Aktuelle Adresse übernehmen', 'Options': 'Optionen',
+  'Switch WiFi off while a network cable is connected': 'WLAN ausschalten, solange ein Netzwerkkabel steckt',
+  'Keeps the box off your WiFi when it has a cable – less traffic on the WiFi, and no second path. WiFi comes back by itself when the cable is unplugged.':
+    'Hält die Box aus dem WLAN, wenn sie Kabel hat – weniger Verkehr im WLAN und kein zweiter Weg. Wird das Kabel abgezogen, geht das WLAN von selbst wieder an.',
+  '"Forget all WiFi" (also: power button 5×) also sets the cable connection back to automatic addresses – the way back if a fixed address doesn\'t work.':
+    '„Alle WLANs vergessen“ (auch: Power-Taste 5×) stellt außerdem die Kabelverbindung wieder auf automatische Adressen – der Weg zurück, falls eine feste Adresse nicht funktioniert.',
+  'Cable': 'Kabel', 'connected': 'verbunden', 'not connected': 'nicht verbunden', 'off (cable connected)': 'aus (Kabel steckt)', 'hotspot': 'Hotspot',
+  'Gateway': 'Gateway', 'DNS': 'DNS', 'MAC address': 'MAC-Adresse', 'Signal': 'Signal', 'Link': 'Verbindung', 'Speed': 'Geschwindigkeit',
+  'very good': 'sehr gut', 'good': 'gut', 'fair': 'mittel', 'weak': 'schwach', 'channel {c}': 'Kanal {c}',
+  'Today': 'Heute', 'Yesterday': 'Gestern', 'This month': 'Dieser Monat', 'Last 30 days': 'Letzte 30 Tage', 'now': 'jetzt',
+  'Counted since {d}. Only the box itself: Autodarts, updates, caller voices, the box\'s screen and the pages it serves to phones and PCs – not the other devices in your network.':
+    'Gezählt seit {d}. Nur die Box selbst: Autodarts, Updates, Caller-Stimmen, der Bildschirm der Box und die Seiten, die sie an Handys und PCs liefert – nicht die anderen Geräte in deinem Netz.',
+  'Counting starts within a minute of the first start of this version.': 'Die Zählung beginnt eine Minute nach dem ersten Start dieser Version.',
+  'the hub on the box': 'den Hub an der Box', 'in use': 'aktiv', 'Date': 'Datum', 'Hour': 'Stunde', 'Total': 'Gesamt',
+  'New IP settings for {n} are active.': 'Neue IP-Einstellungen für {n} sind aktiv.',
+  'Keep them? Otherwise the old settings come back in {s} s.': 'Behalten? Sonst kommen in {s} s die alten Einstellungen zurück.',
+  'Saving… the connection drops for a few seconds. Then confirm the new settings at the top of this page – otherwise the box goes back to the old ones after 2 minutes.':
+    'Speichere… die Verbindung ist ein paar Sekunden weg. Danach oben auf dieser Seite die neuen Einstellungen bestätigen – sonst kehrt die Box nach 2 Minuten zu den alten zurück.',
+  'If this page stops responding, open {a} or {b}.': 'Reagiert diese Seite nicht mehr, öffne {a} oder {b}.',
+  'Saved. They apply the next time this connection is used.': 'Gespeichert. Gilt, sobald diese Verbindung das nächste Mal benutzt wird.',
+  'WiFi is off right now because the cable is connected.': 'Das WLAN ist gerade aus, weil das Kabel steckt.',
+  'No cable or WiFi adapter found.': 'Kein Kabel- oder WLAN-Adapter gefunden.', 'Not connected – no address yet.': 'Nicht verbunden – noch keine Adresse.',
 };
 let LANG = 'en';
 function t(s, v = {}) {
@@ -294,7 +399,7 @@ function showTab(){
   ['home','board','wifi','system'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== tab));
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('active', a.dataset.tab === tab));
   if (tab === 'board' && S.views && !$('bm-frame').src) $('bm-frame').src = forMe(S.views.board);
-  if (tab === 'wifi') networks();
+  if (tab === 'wifi') { networks(); netInfo(); traffic(); }
   if (tab === 'system') loadUpdate();
 }
 window.addEventListener('hashchange', showTab);
@@ -311,7 +416,8 @@ async function status(){
   $('addr').textContent = S.hostname ? `http://${S.hostname}.local/` : '–';
   $('hs').textContent = S.hotspot_ssid ? S.hotspot_ssid + (S.hotspot_password ? '  /  ' + S.hotspot_password : '') : '–';
   $('hsrow').hidden = m !== 'hotspot';
-  $('error').textContent = S.last_error || '';
+  $('error').textContent = netError(S.last_error || '');
+  showPending(S.ip_pending);
   $('updbanner').hidden = !S.update_available;
   $('updDot').hidden = !S.update_available;
   $('updtag').textContent = S.update_tag || '';
@@ -388,6 +494,210 @@ async function rescan(){
 }
 async function post(url, msg){ await fetch(url, {method:'POST'}); showMsg(t(msg)); }
 function showMsg(html){ $('msg').innerHTML = html; $('msg').hidden = false; }
+
+
+// ---------------------------------------------------------------- network: connections, traffic, IP settings
+let N = null, TR = null, trMode = 'days', trPrev = null, ipTouched = false;
+const LOC = () => (LANG === 'de' ? 'de-DE' : 'en-GB');
+const num = (v, d = 0) => v.toLocaleString(LOC(), { minimumFractionDigits: d, maximumFractionDigits: d });
+function fmtBytes(b){
+  const u = ['B', 'kB', 'MB', 'GB', 'TB']; let i = 0;
+  while (b >= 1000 && i < u.length - 1) { b /= 1000; i++; }
+  return num(b, i && b < 10 ? 1 : 0) + ' ' + u[i];
+}
+const PREFIXES = [8, 16, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30];
+const mask = (p) => [0, 1, 2, 3].map(k => (0xffffffff << (32 - p) >>> (24 - 8 * k)) & 255).join('.');
+function quality(dbm){ return dbm >= -60 ? 'very good' : dbm >= -67 ? 'good' : dbm >= -75 ? 'fair' : 'weak'; }
+
+async function netInfo(){
+  try { N = await (await fetch('/api/network')).json(); } catch(e) { return; }
+  const row = (k, v) => v ? `<div class="row"><span class="mut">${t(k)}</span><span>${v}</span></div>` : '';
+  $('devs').innerHTML = N.devices.map(d => {
+    const wifi = d.type === 'wifi', l = d.link || {};
+    const state = wifi && N.wifi_parked && !d.connected ? 'off (cable connected)' : d.hotspot ? 'hotspot' : d.connected ? 'connected' : 'not connected';
+    const cls = d.connected && !d.hotspot ? 'online' : d.hotspot ? 'hotspot' : 'offline';
+    return `<div class="dev"><h3>${wifi ? '📶 ' + t('WiFi') : '🔌 ' + t('Cable')} <span class="mut small">${esc(d.device)}</span> <span class="pill ${cls}">${t(state)}</span></h3>
+      ${row('Network', esc(wifi ? (l.ssid || d.connection) : d.connection))}
+      ${row('IP address', d.ip4.map(esc).join('<br>'))}
+      ${row('Gateway', esc(d.gateway))}
+      ${row('DNS', d.dns.map(esc).join(', '))}
+      ${wifi && l.signal_dbm !== undefined ? row('Signal', `${l.signal_dbm} dBm (${t(quality(l.signal_dbm))})`) : ''}
+      ${wifi && l.band ? row('Link', `${l.freq < 3000 ? num(2.4, 1) : l.freq < 5925 ? 5 : 6} GHz, ${t('channel {c}', { c: l.channel })}${l.tx_mbit ? ` · ${num(l.tx_mbit)} Mbit/s` : ''}`) : ''}
+      ${!wifi && d.speed ? row('Speed', `${num(d.speed)} Mbit/s`) : ''}
+      ${row('MAC address', `<span class="mut">${esc(d.mac)}</span>`)}
+    </div>`;
+  }).join('') || `<p class="mut">${t('No cable or WiFi adapter found.')}</p>`;
+  // IP settings form (not overwritten while the user is editing)
+  const sel = $('ip-prof'), cur = sel.value;
+  sel.innerHTML = N.profiles.map(p => `<option value="${esc(p.uuid)}">${p.type === 'wifi' ? '📶' : '🔌'} ${esc(p.name)}${p.active ? ' – ' + t('in use') : ''}</option>`).join('');
+  if (cur && N.profiles.some(p => p.uuid === cur)) sel.value = cur;
+  else { const a = N.profiles.find(p => p.active); if (a) sel.value = a.uuid; }
+  $('ipcard').hidden = !N.profiles.length;
+  if (!ipTouched) ipFill();
+  $('opt-park').checked = !!N.prefs.wifi_off_on_cable;
+  $('opt-park-now').textContent = N.wifi_parked ? ' ' + t('WiFi is off right now because the cable is connected.') : '';
+}
+
+function ipProfile(){ return (N && N.profiles.find(p => p.uuid === $('ip-prof').value)) || null; }
+function ipFill(){
+  const p = ipProfile(); if (!p) return;
+  ipTouched = false;
+  const st = p.settings;
+  if (!$('ip-prefix').options.length) $('ip-prefix').innerHTML = PREFIXES.map(n => `<option value="${n}">${mask(n)} (/${n})</option>`).join('');
+  document.querySelectorAll('input[name=ipm]').forEach(r => r.checked = r.value === st.method);
+  $('ip-addr').value = st.address || ''; $('ip-prefix').value = String(st.prefix || 24); $('ip-gw').value = st.gateway || '';
+  $('ip-dnsauto').checked = !st.dns.length; $('ip-dns1').value = st.dns[0] || ''; $('ip-dns2').value = st.dns[1] || '';
+  $('ip-v6').checked = st.ipv6 !== 'disabled';
+  $('ip-msg').textContent = '';
+  ipShow();
+}
+function ipShow(){
+  const manual = (document.querySelector('input[name=ipm]:checked') || {}).value === 'manual';
+  $('ip-fixed').hidden = !manual;
+  $('ip-dnsauto-row').hidden = manual;
+  $('ip-dns').hidden = !manual && $('ip-dnsauto').checked;
+  const p = ipProfile(), d = p && N.devices.find(x => x.device === p.device && x.connected);
+  $('ip-cur').hidden = !manual;
+  $('ip-cur').disabled = !d || !d.ip4.length;
+}
+['ip-addr', 'ip-gw', 'ip-dns1', 'ip-dns2', 'ip-prefix', 'ip-v6', 'ip-dnsauto'].forEach(id => $(id).addEventListener('input', () => { ipTouched = true; }));
+document.querySelectorAll('input[name=ipm]').forEach(r => r.addEventListener('change', () => { ipTouched = true; }));
+function ipCurrent(){
+  const p = ipProfile(), d = p && N.devices.find(x => x.device === p.device && x.connected);
+  if (!d || !d.ip4.length) return;
+  const [a, pre] = d.ip4[0].split('/');
+  $('ip-addr').value = a; $('ip-prefix').value = pre || '24'; $('ip-gw').value = d.gateway || '';
+  $('ip-dns1').value = d.dns[0] || d.gateway || ''; $('ip-dns2').value = d.dns[1] || '';
+  ipTouched = true; ipShow();
+}
+async function ipSave(){
+  const p = ipProfile(); if (!p) return;
+  const manual = (document.querySelector('input[name=ipm]:checked') || {}).value === 'manual';
+  const dns = manual || !$('ip-dnsauto').checked ? [$('ip-dns1').value, $('ip-dns2').value].map(x => x.trim()).filter(Boolean) : [];
+  const settings = { method: manual ? 'manual' : 'auto', address: $('ip-addr').value.trim(), prefix: +$('ip-prefix').value,
+    gateway: $('ip-gw').value.trim(), dns, ipv6: $('ip-v6').checked ? 'auto' : 'disabled' };
+  const r = await fetch('/api/ipconfig', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uuid: p.uuid, settings }) });
+  const j = await r.json();
+  if (!r.ok) { $('ip-msg').innerHTML = `<span class="err">${esc(netError(j.error))}</span>`; return; }
+  ipTouched = false;
+  if (p.active) {
+    const host = `http://${esc(S.hostname || 'dartbox')}.local/`;
+    $('ip-msg').innerHTML = t('Saving… the connection drops for a few seconds. Then confirm the new settings at the top of this page – otherwise the box goes back to the old ones after 2 minutes.')
+      + '<br>' + t('If this page stops responding, open {a} or {b}.', { a: `<b>${host}</b>`, b: manual ? `<b>http://${esc(settings.address)}/</b>` : t('the hub on the box') });
+  } else $('ip-msg').textContent = t('Saved. They apply the next time this connection is used.');
+  setTimeout(netInfo, 4000);
+}
+// the server's validation messages (English) in the page language
+const NET_ERR_DE = [
+  [/^the IP address is not valid.*/, 'Die IP-Adresse ist ungültig (z. B. 192.168.1.50).'],
+  [/^subnet mask missing$/, 'Subnetzmaske fehlt.'],
+  [/^subnet mask must be between .*/, 'Die Subnetzmaske muss zwischen /8 und /30 liegen.'],
+  [/^(\S+) is the network or broadcast address of (\S+)$/, '$1 ist die Netz- oder Broadcast-Adresse von $2.'],
+  [/^(\S+) cannot be used as the box's address$/, '$1 kann nicht als Adresse der Box verwendet werden.'],
+  [/^the gateway is not a valid address$/, 'Das Gateway ist keine gültige Adresse.'],
+  [/^the gateway (\S+) is not in the box's network (\S+)$/, 'Das Gateway $1 liegt nicht im Netz der Box ($2).'],
+  [/^the gateway cannot be the box's own address$/, 'Das Gateway kann nicht die eigene Adresse der Box sein.'],
+  [/^a fixed address needs a DNS server.*/, 'Eine feste Adresse braucht einen DNS-Server (meist der Router, also das Gateway).'],
+  [/^DNS server '(.*)' is not an IPv4 address$/, "DNS-Server '$1' ist keine IPv4-Adresse."],
+  [/^at most 3 DNS servers$/, 'Höchstens 3 DNS-Server.'],
+  [/^The previous IP settings of '(.*)' were restored: not confirmed within 2 minutes\.$/, "Die vorherigen IP-Einstellungen von '$1' sind zurück: nicht innerhalb von 2 Minuten bestätigt."],
+  [/^The previous IP settings of '(.*)' were restored: the box restarted before the change was confirmed\.$/, "Die vorherigen IP-Einstellungen von '$1' sind zurück: die Box wurde vor dem Bestätigen neu gestartet."],
+  [/^The previous IP settings of '(.*)' were restored: the connection did not come up \((.*)\)\.$/, "Die vorherigen IP-Einstellungen von '$1' sind zurück: die Verbindung kam nicht zustande ($2)."],
+  [/^The previous IP settings of '(.*)' were restored: (.*)\.$/, "Die vorherigen IP-Einstellungen von '$1' sind zurück: $2."],
+];
+function netError(msg){
+  if (LANG !== 'de') return msg;
+  for (const [re, de] of NET_ERR_DE) if (re.test(msg)) return msg.replace(re, de);
+  return msg;
+}
+function showPending(p){
+  $('ippend').hidden = !p;
+  if (!p) return;
+  $('ippend-title').textContent = t('New IP settings for {n} are active.', { n: p.name });
+  $('ippend-sub').textContent = t('Keep them? Otherwise the old settings come back in {s} s.', { s: p.seconds_left });
+}
+async function ipConfirm(keep){
+  await fetch('/api/ipconfig/' + (keep ? 'confirm' : 'revert'), { method: 'POST' });
+  $('ippend').hidden = true; setTimeout(() => { status(); netInfo(); }, 3000);
+}
+async function setPark(){
+  await fetch('/api/netprefs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wifi_off_on_cable: $('opt-park').checked }) });
+  setTimeout(netInfo, 5000);
+}
+
+// traffic
+async function traffic(){
+  try { TR = await (await fetch('/api/traffic')).json(); } catch(e) { return; }
+  const L = TR.live;
+  if (trPrev && L.t > trPrev.t) {
+    const dt = L.t - trPrev.t, rx = Math.max(0, L.rx - trPrev.rx) / dt, tx = Math.max(0, L.tx - trPrev.tx) / dt;
+    $('tr-live').textContent = `${t('now')}: ↓ ${fmtBytes(rx)}/s · ↑ ${fmtBytes(tx)}/s`;
+  }
+  trPrev = L;
+  const tile = (k, v) => `<div><span class="mut small">${t(k)}</span><b>${fmtBytes(v.rx + v.tx)}</b><small>↓ ${fmtBytes(v.rx)} · ↑ ${fmtBytes(v.tx)}</small></div>`;
+  $('tr-tiles').innerHTML = tile('Today', TR.today) + tile('Yesterday', TR.yesterday) + tile('This month', TR.month) + tile('Last 30 days', TR.last30);
+  $('tr-note').textContent = TR.since
+    ? t("Counted since {d}. Only the box itself: Autodarts, updates, caller voices, the box's screen and the pages it serves to phones and PCs – not the other devices in your network.", { d: new Date(TR.since * 1000).toLocaleDateString(LOC()) })
+    : t('Counting starts within a minute of the first start of this version.');
+  drawTraffic();
+}
+function trafficMode(m){ trMode = m; $('tr-days').classList.toggle('on', m === 'days'); $('tr-hours').classList.toggle('on', m === 'hours'); drawTraffic(); }
+function trLabel(key, long){
+  if (trMode === 'hours') { const h = key.slice(11); return long ? new Date(key.slice(0, 10) + 'T12:00').toLocaleDateString(LOC(), { weekday: 'short', day: 'numeric', month: 'numeric' }) + `, ${h}:00` : h; }
+  const d = new Date(key + 'T12:00');
+  return d.toLocaleDateString(LOC(), long ? { weekday: 'short', day: 'numeric', month: 'numeric' } : { day: 'numeric', month: 'numeric' });
+}
+function niceMax(v){
+  if (v <= 0) return { max: 1, step: 1 };
+  const raw = v / 4, mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw);
+  return { max: Math.ceil(v / step) * step, step };
+}
+// Stacked bars per day/hour: download at the baseline, upload on top (2px gap, 4px rounded top).
+function drawTraffic(){
+  const el = $('tr-chart'); if (!TR || !el.clientWidth) return;
+  const items = trMode === 'days' ? TR.days : TR.hours;
+  const W = el.clientWidth, H = 180, P = { l: 56, r: 6, t: 8, b: 22 };
+  const pw = W - P.l - P.r, ph = H - P.t - P.b, n = items.length;
+  const { max, step } = niceMax(Math.max(...items.map(i => i.rx + i.tx)));
+  const y = v => P.t + ph - (v / max) * ph, slot = pw / n, bw = Math.max(2, Math.min(18, slot * 0.68));
+  const C = { rx: '#3987e5', tx: '#d95926' };
+  let svg = `<svg width="${W}" height="${H}" role="img" aria-label="${esc(t('Data used by the box'))}">`;
+  for (let v = 0; v <= max + step / 2; v += step) {
+    svg += `<line x1="${P.l}" x2="${W - P.r}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="${v ? '#2c3038' : '#4a505a'}" stroke-width="1"/>`;
+    svg += `<text x="${P.l - 6}" y="${(y(v) + 4).toFixed(1)}" fill="#9aa0a6" font-size="11" text-anchor="end">${v ? esc(fmtBytes(v)) : '0'}</text>`;
+  }
+  const every = Math.ceil(n / Math.max(2, Math.floor(pw / 56)));
+  const topRound = (x, y0, w, h, r) => { r = Math.min(r, w / 2, h); return `M${x},${y0 + h}V${y0 + r}Q${x},${y0} ${x + r},${y0}H${x + w - r}Q${x + w},${y0} ${x + w},${y0 + r}V${y0 + h}Z`; };
+  items.forEach((it, k) => {
+    const x = P.l + slot * k + (slot - bw) / 2, base = P.t + ph;
+    const hr = (it.rx / max) * ph, ht = (it.tx / max) * ph;
+    if (hr > 0) svg += ht > 0.5 ? `<rect x="${x.toFixed(1)}" y="${(base - hr).toFixed(1)}" width="${bw.toFixed(1)}" height="${hr.toFixed(1)}" fill="${C.rx}"/>`
+                                 : `<path d="${topRound(x, base - hr, bw, hr, 4)}" fill="${C.rx}"/>`;
+    if (ht > 0.5) { const gap = hr > 0 ? 2 : 0; svg += `<path d="${topRound(x, base - hr - gap - ht, bw, ht, 4)}" fill="${C.tx}"/>`; }
+    if (k % every === (n - 1) % every) svg += `<text x="${(x + bw / 2).toFixed(1)}" y="${H - 6}" fill="#9aa0a6" font-size="11" text-anchor="middle">${esc(trLabel(it.key))}</text>`;
+    svg += `<rect class="hit" data-k="${k}" x="${(P.l + slot * k).toFixed(1)}" y="${P.t}" width="${slot.toFixed(1)}" height="${ph}" fill="transparent"/>`;
+  });
+  el.innerHTML = svg + '</svg><div class="tip" hidden></div>';
+  const tip = el.querySelector('.tip');
+  el.querySelectorAll('rect.hit').forEach(r => {
+    r.addEventListener('pointerenter', () => {
+      const it = items[+r.dataset.k];
+      tip.innerHTML = `<b>${esc(trLabel(it.key, true))}</b><br>↓ ${fmtBytes(it.rx)} · ↑ ${fmtBytes(it.tx)}<br><span class="mut">${t('Total')}: ${fmtBytes(it.rx + it.tx)}</span>`;
+      tip.hidden = false;
+      const cx = +r.getAttribute('x') + +r.getAttribute('width') / 2;
+      tip.style.left = Math.max(0, Math.min(W - tip.offsetWidth, cx - tip.offsetWidth / 2)) + 'px';
+      tip.style.top = '0px';
+      r.setAttribute('fill', 'rgba(255,255,255,0.05)');
+    });
+    r.addEventListener('pointerleave', () => { tip.hidden = true; r.setAttribute('fill', 'transparent'); });
+  });
+  $('tr-table').innerHTML = `<table><tr><th>${t(trMode === 'days' ? 'Date' : 'Hour')}</th><th>↓ ${t('Download')}</th><th>↑ ${t('Upload')}</th><th>${t('Total')}</th></tr>${
+    [...items].reverse().map(it => `<tr><td>${esc(trLabel(it.key, true))}</td><td>${fmtBytes(it.rx)}</td><td>${fmtBytes(it.tx)}</td><td>${fmtBytes(it.rx + it.tx)}</td></tr>`).join('')}</table>`;
+}
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => drawTraffic()).observe($('tr-chart'));
+setInterval(() => { if ((location.hash || '#home') === '#wifi' && !document.hidden) traffic(); }, 3000);
+setInterval(() => { if ((location.hash || '#home') === '#wifi' && !document.hidden) netInfo(); }, 15000);
 
 // ---------------------------------------------------------------- updates
 const BUSY = ['downloading', 'installing', 'testing', 'rollingback'];

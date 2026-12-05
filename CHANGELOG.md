@@ -5,6 +5,17 @@ All notable changes. The section of a version is used as its GitHub release note
 
 Format: `## vX.Y.Z – YYYY-MM-DD`, newest first.
 
+## v1.6.0 – 2026-12-05
+
+More control over the box's network.
+
+- **Data used by the box:** the hub's new *Network* tab shows how much the box itself downloaded and uploaded – today, yesterday, this month and over the last 30 days, the current rate, and a chart per day or per hour.
+- **Connection details:** address, gateway, DNS and MAC for cable and WiFi, plus the WiFi signal in dBm with a rating, band, channel and speed, and the cable's link speed. Handy for finding a weak WiFi spot.
+- **Fixed IP address:** for every saved connection choose automatic (DHCP) or a fixed address, your own DNS servers and IPv6 on or off. *Use current address* fills in the address the box has right now. Changing the connection in use has to be confirmed within 2 minutes – if the box can't be reached with the new settings, the old ones come back by themselves.
+- **WiFi off while a cable is connected** (option): keeps the box off your WiFi when it has a cable, and switches WiFi back on when the cable is unplugged.
+- *Forget all WiFi* (also power button 5× and the USB reset stick) now also sets the cable connection back to automatic addresses.
+- Installing by hand: clearer instructions (empty root password = sudo, install `curl` first, one path for each case), and the installer now always sets up SSH.
+
 ## v1.5.0 – 2026-12-03
 
 An office league for the dartboard.

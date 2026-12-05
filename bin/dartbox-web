@@ -8,6 +8,10 @@
                POST {"view": "hub|autodarts|board|playroom|reload"}: change the screen
   /api/update  GET: installed/latest version, release notes, update progress
                POST /api/update/check | /api/update/apply {"tag"} | /api/update/rollback
+  /api/network GET: devices, addresses, WiFi signal, IP settings of the saved profiles, options
+  /api/traffic GET: the box's own download/upload (today, month, per day and hour, live counters)
+  /api/ipconfig POST {"uuid", "settings"}: change IP settings (confirm/revert: /api/ipconfig/confirm|revert)
+  /api/netprefs POST {"wifi_off_on_cable": bool}
   /api/...     JSON API used by the page
 
 Unknown Host headers (phones probing for captive portals while connected to
@@ -29,6 +33,7 @@ from dartbox_common import (  # noqa: E402
     LAST_ERROR, SCAN_CACHE, STATUS_FILE, load_config, read_json, release_info,
     scan_networks, submit_request, view_urls,
 )
+import dartbox_net  # noqa: E402
 
 # Latest "show this on the screen" command. seq starts time-based so a web
 # server restart never looks like an old command to the kiosk extension.
@@ -38,6 +43,7 @@ KIOSK_LOCK = threading.Lock()
 SHARE = os.environ.get("DARTBOX_SHARE", "/usr/local/share/dartbox")
 PORT = int(os.environ.get("DARTBOX_WEB_PORT", "80"))
 IP_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
+UUID_RE = re.compile(r"^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|new:[A-Za-z0-9_.-]{1,15})$")
 TAG_RE = re.compile(r"^v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$")
 UPD = os.path.join(os.environ.get("DARTBOX_VAR", "/var/lib/dartbox"), "update")
 CURRENT = os.path.join(os.environ.get("DARTBOX_OPT", "/opt/dartbox"), "current")
@@ -66,6 +72,22 @@ def update_info():
         "status": read_json(os.path.join(UPD, "status.json"), None) or {"state": "idle"},
         "log": "".join(log_tail),
     }
+
+
+def network_info():
+    """Everything the Network tab shows besides traffic."""
+    devs = dartbox_net.devices()
+    profs = dartbox_net.profiles()
+    # a cable port without any profile yet can still get settings (netmgr creates the profile)
+    for d in devs:
+        if d["type"] == "ethernet" and not any(p["type"] == "ethernet" for p in profs):
+            profs.append({"uuid": "new:" + d["device"], "name": d["device"], "type": "ethernet", "device": d["device"],
+                          "active": False, "settings": {"method": "auto", "address": "", "prefix": 24, "gateway": "",
+                                                        "dns": [], "ipv6": "auto"}})
+    st = read_json(STATUS_FILE, {}) or {}
+    return {"devices": devs, "profiles": profs, "prefs": dartbox_net.load_prefs(),
+            "pending": dartbox_net.pending_info(), "wifi_parked": bool(st.get("wifi_parked")),
+            "hostname": socket.gethostname()}
 
 
 def run_detached(args):
@@ -136,6 +158,7 @@ class Handler(BaseHTTPRequestHandler):
         st["support_url"] = rel["support_url"]
         st["update_available"] = bool(latest.get("update_available")) and latest.get("installed") == rel["version"]
         st["update_tag"] = latest.get("tag")
+        st["ip_pending"] = dartbox_net.pending_info()
         # Only reveal the hotspot password to the local kiosk screen
         if self.client_address[0] != "127.0.0.1":
             st.pop("hotspot_password", None)
@@ -168,6 +191,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/kiosk":
             with KIOSK_LOCK:
                 return self.send(200, dict(KIOSK_CMD))
+        if path == "/api/network":
+            return self.send(200, network_info())
+        if path == "/api/traffic":
+            return self.send(200, dartbox_net.load_traffic())
         if path == "/api/networks":
             st = read_json(STATUS_FILE, {}) or {}
             if st.get("mode") == "hotspot":
@@ -216,6 +243,21 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/update/rollback":
             r = run_detached(["rollback"])
             return self.send(200 if r.returncode == 0 else 500, {"ok": r.returncode == 0, "error": r.stderr.strip()})
+        if path == "/api/ipconfig":
+            uuid = str(data.get("uuid", ""))
+            settings, err = dartbox_net.validate_ipconfig(data.get("settings") or {})
+            if not UUID_RE.match(uuid):
+                return self.send(400, {"error": "unknown connection"})
+            if err:
+                return self.send(400, {"error": err})
+            submit_request({"action": "ipconfig", "uuid": uuid, "settings": settings})
+            return self.send(200, {"ok": True, "settings": settings})
+        if path in ("/api/ipconfig/confirm", "/api/ipconfig/revert"):
+            submit_request({"action": "ipconfirm" if path.endswith("confirm") else "iprevert"})
+            return self.send(200, {"ok": True})
+        if path == "/api/netprefs":
+            submit_request({"action": "netprefs", "wifi_off_on_cable": bool(data.get("wifi_off_on_cable"))})
+            return self.send(200, {"ok": True})
         if path == "/api/rescan":
             submit_request({"action": "rescan"})
             return self.send(200, {"ok": True})

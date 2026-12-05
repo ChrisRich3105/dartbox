@@ -5,8 +5,8 @@ import subprocess
 import time
 
 CONF_PATH = os.environ.get("DARTBOX_CONF", "/etc/dartbox/dartbox.conf")
-RUN_DIR = "/run/dartbox"
-STATE_DIR = "/var/lib/dartbox"
+RUN_DIR = os.environ.get("DARTBOX_RUN", "/run/dartbox")
+STATE_DIR = os.environ.get("DARTBOX_VAR", "/var/lib/dartbox")
 HOTSPOT_CON = "dartbox-hotspot"
 
 # Flag files
