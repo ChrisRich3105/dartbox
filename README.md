@@ -254,6 +254,8 @@ Everything can be switched off in **⚙ Settings** (per device, so the box's scr
 
 **Statistics** – per player: an all-time hit map ("where your darts land"), X01 average, first-9 average, checkout %, highest checkout, best leg, 180s / 140+ / 100+, Cricket MPR, Bob's 27, doubles heat map, checkout and target practice rates, trend charts, recent sessions (wrong records can be deleted).
 
+**On your phone's home screen** – hub and playroom can be added as icons: Android Chrome *⋮ → Add to Home screen*, iPhone Safari *Share → Add to Home Screen* (opens full screen there). Phones see a short hint with these steps. A real "Install app" button would need HTTPS, which a box in the home network doesn't have.
+
 **Entering darts**
 
 - **Automatic:** with *Board on* (top right; on by default on the box's screen) darts detected by the Autodarts board are entered by themselves; pulling the darts out = next player.

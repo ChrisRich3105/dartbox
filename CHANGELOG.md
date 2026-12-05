@@ -5,6 +5,13 @@ All notable changes. The section of a version is used as its GitHub release note
 
 Format: `## vX.Y.Z – YYYY-MM-DD`, newest first.
 
+## v1.7.0 – 2026-12-05
+
+Dartbox on your phone's home screen.
+
+- **Hub and playroom as icons on the home screen:** on Android (Chrome: ⋮ → *Add to Home screen*) and iPhone/iPad (Safari: Share → *Add to Home Screen*). Both have their own icon – the hub dark, the playroom blue – and their own name. On an iPhone they open full screen like an app.
+- Phones get a short hint with the steps on the hub's start page and the playroom's game list; ✕ hides it for good.
+
 ## v1.6.0 – 2026-12-05
 
 More control over the box's network.

@@ -4,6 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dartbox</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="theme-color" content="#1a1d22">
+<!-- iPhone/iPad: "Add to Home Screen" opens it full screen, with this name -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Dartbox">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <style>
   /* bundled fonts: the box's browser may have no suitable system fonts or symbols */
   @font-face { font-family:'DartboxUI'; src:url('/fonts/DartboxUI-Regular.woff2') format('woff2'); font-weight:400; font-style:normal; }
@@ -112,6 +121,10 @@
     <a href="#system"><button>Show</button></a>
   </div>
 
+  <div class="card banner" id="apphint" hidden>
+    <div class="grow">📲 <b>Put Dartbox on your home screen</b><br><span class="mut" id="apphint-how"></span></div>
+    <div class="btns"><button id="apphint-install" hidden onclick="installApp()">Install</button><button class="sec" onclick="hideAppHint()" aria-label="Close">✕</button></div>
+  </div>
   <div class="card" id="redirect" hidden>
     Online – opening <b id="target"></b> in <span id="count">5</span>s…
     <div class="btns" style="margin-top:10px"><button class="sec" onclick="stay()">Stay on the hub</button></div>
@@ -337,6 +350,9 @@ const DE = {
   'The box makes a backup first and goes back automatically if the new version does not pass its self-test. A game in progress may be interrupted.': 'Die Box macht vorher ein Backup und kehrt automatisch zurück, wenn die neue Version den Selbsttest nicht besteht. Ein laufendes Spiel kann unterbrochen werden.',
   'Could not start the update': 'Update konnte nicht gestartet werden', 'Go back to version {v}?': 'Zurück auf Version {v}?',
   'Settings, players and statistics are kept.': 'Einstellungen, Spieler und Statistik bleiben erhalten.', 'Could not start the rollback': 'Rollback konnte nicht gestartet werden',
+  'Put Dartbox on your home screen': 'Dartbox auf den Startbildschirm', 'Install': 'Installieren', 'Close': 'Schließen',
+  'Safari: tap Share (the square with the arrow) → "Add to Home Screen". It then opens like an app.': 'Safari: Teilen antippen (Quadrat mit Pfeil) → „Zum Home-Bildschirm“. Danach öffnet es sich wie eine App.',
+  'Chrome: tap ⋮ at the top right → "Add to Home screen".': 'Chrome: oben rechts ⋮ antippen → „Zum Startbildschirm hinzufügen“.',
   // network tab
   'Keep': 'Behalten', 'Restore now': 'Jetzt zurücksetzen', 'Data used by the box': 'Datenverbrauch der Box', 'Download': 'Download', 'Upload': 'Upload',
   '30 days': '30 Tage', '48 hours': '48 Stunden', 'Show values': 'Werte anzeigen', 'IP settings': 'IP-Einstellungen', 'Connection': 'Verbindung',
@@ -418,6 +434,7 @@ async function status(){
   $('hsrow').hidden = m !== 'hotspot';
   $('error').textContent = netError(S.last_error || '');
   showPending(S.ip_pending);
+  appHint();
   $('updbanner').hidden = !S.update_available;
   $('updDot').hidden = !S.update_available;
   $('updtag').textContent = S.update_tag || '';
@@ -453,6 +470,26 @@ function startRedirect(url){
   }, 1000);
 }
 function stay(){ stayed = true; clearInterval(redirectTimer); $('redirect').hidden = true; }
+
+// ---------------------------------------------------------------- "add to home screen" hint (phones only)
+const UA = navigator.userAgent;
+const IS_IOS = /iPhone|iPad|iPod/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const IS_ANDROID = /Android/.test(UA);
+const STANDALONE = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let installEvt = null;                       // only fires on HTTPS; kept for the day the box gets a certificate
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; appHint(); });
+function appHint(){
+  const show = (IS_IOS || IS_ANDROID || installEvt) && !STANDALONE && !isKiosk && localStorage.getItem('dartbox.apphint') !== 'off';
+  $('apphint').hidden = !show;
+  if (!show) return;
+  $('apphint-install').hidden = !installEvt;
+  $('apphint').querySelector('button.sec').setAttribute('aria-label', t('Close'));
+  $('apphint-how').textContent = installEvt ? '' : IS_IOS
+    ? t('Safari: tap Share (the square with the arrow) → "Add to Home Screen". It then opens like an app.')
+    : t('Chrome: tap ⋮ at the top right → "Add to Home screen".');
+}
+async function installApp(){ if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; hideAppHint(); }
+function hideAppHint(){ localStorage.setItem('dartbox.apphint', 'off'); $('apphint').hidden = true; }
 
 // ---------------------------------------------------------------- remote screen control
 async function screen(view){

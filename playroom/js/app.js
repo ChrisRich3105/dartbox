@@ -474,6 +474,9 @@ async function renderHome() {
       <button id="takeover" class="${fresh ? '' : 'primary'}">${fresh ? t('Take over here') : t('Resume')}</button>
       ${fresh ? '' : `<button id="discard" class="ghost">${t('Discard')}</button>`}</div>`;
   }
+  const hint = appHintText();
+  if (hint !== null) banner += `<div class="card resume" id="apphint"><div class="grow">📲 <b>${t('Put the playroom on your home screen')}</b>${hint ? `<br><span class="mut">${esc(hint)}</span>` : ''}</div>
+    ${installEvt ? `<button id="apphint-install" class="primary">${t('Install')}</button>` : ''}<button id="apphint-close" class="ghost" aria-label="${t('Close')}">✕</button></div>`;
   const tiles = (list) => list.map((G) => `<a class="tile" href="#/setup/${G.id}"><b>${esc(tr(G.title))}</b><span>${esc(tr(G.desc))}</span></a>`).join('');
   $app.innerHTML = `${banner}
     <h2>${t('Games')}</h2><div class="grid">${tiles(GAMES)}</div>
@@ -482,8 +485,27 @@ async function renderHome() {
   renderAbout();
   const tk = document.getElementById('takeover');
   if (tk) tk.onclick = () => { const g = restoreGame(active.game); if (g) { hostGame(g); location.hash = '#/game'; } };
+  const hc = document.getElementById('apphint-close');
+  if (hc) hc.onclick = () => { store.set('apphint', 'off'); document.getElementById('apphint').remove(); };
+  const hi = document.getElementById('apphint-install');
+  if (hi) hi.onclick = async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; store.set('apphint', 'off'); renderHome(); };
   const dc = document.getElementById('discard');
   if (dc) dc.onclick = async () => { if (confirm(t('Discard the unfinished game?'))) { await api.send('DELETE', 'active'); renderHome(); } };
+}
+
+// "Add to home screen" hint on phones (the box serves plain http, so browsers only offer a shortcut;
+// iPhones open it full screen). Returns the how-to text, '' when a real install button exists, or null.
+const UA = navigator.userAgent;
+const IS_IOS = /iPhone|iPad|iPod/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const IS_ANDROID = /Android/.test(UA);
+const STANDALONE = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let installEvt = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; if (page === 'home') renderHome(); });
+function appHintText() {
+  if (STANDALONE || isKiosk || store.get('apphint', '') === 'off' || !(IS_IOS || IS_ANDROID || installEvt)) return null;
+  if (installEvt) return '';
+  return IS_IOS ? t('Safari: tap Share (the square with the arrow) → "Add to Home Screen". It then opens like an app.')
+    : t('Chrome: tap ⋮ at the top right → "Add to Home screen".');
 }
 
 async function renderAbout() {

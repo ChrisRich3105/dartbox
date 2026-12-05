@@ -119,11 +119,14 @@ install -d /usr/local/lib/dartbox /usr/local/share/dartbox /etc/dartbox /var/lib
 [ -n "$OWNER_USER" ] && echo "$OWNER_USER" > /etc/dartbox/owner
 install -m 644 VERSION release.conf /usr/local/share/dartbox/
 install -m 644 lib/dartbox_common.py lib/dartbox_net.py /usr/local/lib/dartbox/
-install -m 644 webui/index.html /usr/local/share/dartbox/
+install -m 644 webui/index.html webui/manifest.webmanifest /usr/local/share/dartbox/
+install -d /usr/local/share/dartbox/icons /usr/local/share/dartbox/playroom/icons
+install -m 644 webui/icons/*.png /usr/local/share/dartbox/icons/
+install -m 644 playroom/icons/*.png /usr/local/share/dartbox/playroom/icons/
 install -d /usr/local/share/dartbox/kiosk-extension
 install -m 644 kiosk-extension/* /usr/local/share/dartbox/kiosk-extension/
 install -d /usr/local/share/dartbox/playroom/js /var/lib/dartbox/playroom
-install -m 644 playroom/index.html playroom/app.css /usr/local/share/dartbox/playroom/
+install -m 644 playroom/index.html playroom/app.css playroom/manifest.webmanifest /usr/local/share/dartbox/playroom/
 install -m 644 playroom/js/*.js /usr/local/share/dartbox/playroom/js/
 install -d /usr/local/share/dartbox/fonts /usr/local/share/dartbox/playroom/fonts
 install -m 644 fonts/*.woff2 /usr/local/share/dartbox/fonts/

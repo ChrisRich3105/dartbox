@@ -98,6 +98,9 @@ const RULES = [
 
 // ------------------------------------------------------------------ German
 const DE = {
+  'Put the playroom on your home screen': 'Playroom auf den Startbildschirm', 'Install': 'Installieren', 'Close': 'Schließen',
+  'Safari: tap Share (the square with the arrow) → "Add to Home Screen". It then opens like an app.': 'Safari: Teilen antippen (Quadrat mit Pfeil) → „Zum Home-Bildschirm“. Danach öffnet es sich wie eine App.',
+  'Chrome: tap ⋮ at the top right → "Add to Home screen".': 'Chrome: oben rechts ⋮ antippen → „Zum Startbildschirm hinzufügen“.',
   // league
   'League': 'Liga', 'Season {n}': 'Saison {n}', 'W': 'S', 'L': 'N', 'D': 'U', 'win': 'Sieg', 'loss': 'Niederlage',
   'Pick 2 players for a single or 4 for doubles.': 'Wähle 2 Spieler für ein Einzel oder 4 für ein Doppel.',
