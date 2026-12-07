@@ -54,6 +54,14 @@ with tempfile.TemporaryDirectory() as d:
                 f.write(v + "\n")
     eq("only physical interfaces are counted", N.read_counters(d), {"eno1": [123, 45]})
 
+# shared cable port: its traffic is left out (the display's internet is already counted on the uplink)
+s = N.accumulate({}, {"wlp2s0": [1000, 100], "enp1s0": [50, 50]}, "b1", T0)
+s = N.accumulate(s, {"wlp2s0": [3000, 400], "enp1s0": [2050, 1950]}, "b1", T0 + 60, skip={"enp1s0"})
+eq("shared port not counted", s["days"][day(T0)], [2000, 300])
+s = N.accumulate(s, {"wlp2s0": [3000, 400], "enp1s0": [2150, 2050]}, "b1", T0 + 120)
+eq("sharing off again: no burst from the time it was skipped", s["days"][day(T0)], [2100, 400])
+eq("live counters without the shared port", N.traffic_summary(s, {"wlp2s0": [5, 6], "enp1s0": [7, 8]}, "b1", T0 + 130, skip={"enp1s0"})["live"]["rx"], 5)
+
 # ---------------------------------------------------------------- IP settings
 ok = lambda d: N.validate_ipconfig(d)[0]
 err = lambda d: N.validate_ipconfig(d)[1]
@@ -80,6 +88,17 @@ eq("profile settings for the form", N.profile_settings(f), {"method": "manual", 
    "gateway": "192.168.1.1", "dns": ["192.168.1.1", "1.1.1.1"], "ipv6": "disabled"})
 eq("restore args put the old values back", N.restore_args(N.parse_fields("ipv4.method:auto\nipv4.addresses:\nipv4.gateway:--\nipv4.dns:\nipv4.ignore-auto-dns:no\nipv6.method:auto")),
    ["ipv4.method", "auto", "ipv4.addresses", "", "ipv4.gateway", "", "ipv4.dns", "", "ipv4.ignore-auto-dns", "no", "ipv6.method", "auto"])
+
+# ---------------------------------------------------------------- sharing the cable port
+eq("share profile args", N.share_args("enp1s0", "10.43.0.1"), ["type", "ethernet", "ifname", "enp1s0", "con-name", "dartbox-share",
+   "connection.autoconnect", "yes", "connection.autoconnect-priority", "100",
+   "ipv4.method", "shared", "ipv4.addresses", "10.43.0.1/24", "ipv6.method", "disabled"])
+eq("share address from the config", N.share_address("192.168.77.1"), "192.168.77.1")
+eq("share address: junk -> default", [N.share_address(x) for x in ("", "abc", "8.8.8.8", "10.43.0.0", "10.43.0.255", "127.0.0.1")], ["10.43.0.1"] * 6)
+eq("share address ending in .10 is fine", N.share_address("10.43.1.10"), "10.43.1.10")
+L = "1765000000 aa:bb:cc:dd:ee:ff 10.43.0.57 display-01 01:aa:bb\n0 11:22:33:44:55:66 10.43.0.9 * *\n1000 de:ad:be:ef:00:01 10.43.0.2 old *\nduid 00:01\n"
+eq("dnsmasq leases (expired skipped, 0 = forever)", N.parse_leases(L, now=1764990000),
+   [{"ip": "10.43.0.57", "mac": "AA:BB:CC:DD:EE:FF", "name": "display-01"}, {"ip": "10.43.0.9", "mac": "11:22:33:44:55:66", "name": ""}])
 
 print("ok  test-net" if not fails else f"{fails} test(s) failed")
 sys.exit(1 if fails else 0)

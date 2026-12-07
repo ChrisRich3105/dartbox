@@ -8,6 +8,11 @@ CONF_PATH = os.environ.get("DARTBOX_CONF", "/etc/dartbox/dartbox.conf")
 RUN_DIR = os.environ.get("DARTBOX_RUN", "/run/dartbox")
 STATE_DIR = os.environ.get("DARTBOX_VAR", "/var/lib/dartbox")
 HOTSPOT_CON = "dartbox-hotspot"
+SHARE_CON = "dartbox-share"          # cable port that passes the box's internet on (e.g. to a display)
+# Captive portal for the setup hotspot: every DNS name resolves to the box. NetworkManager's dnsmasq
+# reads this directory for *every* shared connection, so dartbox-netmgr only keeps the file while
+# the hotspot runs - otherwise a display on the shared cable port would get no working DNS.
+CAPTIVE_CONF = os.environ.get("DARTBOX_CAPTIVE_CONF", "/etc/NetworkManager/dnsmasq-shared.d/dartbox-captive.conf")
 
 # Flag files
 FORCE_HOTSPOT = os.path.join(RUN_DIR, "force-hotspot")      # cleared on reboot
@@ -19,6 +24,7 @@ DEFAULTS = {
     "HOTSPOT_SSID_PREFIX": "Dartbox",
     "HOTSPOT_PASSWORD": "dartsetup",
     "HOTSPOT_ADDRESS": "10.42.0.1",
+    "SHARE_ADDRESS": "10.43.0.1",
     "CONNECT_GRACE": "90",
     "RETRY_INTERVAL": "300",
     "RETRY_TIMEOUT": "45",
@@ -160,13 +166,20 @@ def hotspot_active():
 
 
 def online_connection():
-    """Name of an active client connection (WiFi client or ethernet), or None."""
+    """Name of an active client connection (WiFi client or ethernet), or None.
+    The hotspot and the shared cable port hand out the box's internet - they are not a way online."""
     for name, typ, dev in active_connections():
-        if name == HOTSPOT_CON or typ in ("loopback", "bridge", "tun") or dev in ("lo", ""):
+        if name in (HOTSPOT_CON, SHARE_CON) or typ in ("loopback", "bridge", "tun") or dev in ("lo", ""):
             continue
         if typ in ("802-11-wireless", "802-3-ethernet", "wifi", "ethernet"):
             return name
     return None
+
+
+def ethernet_devices():
+    """Names of the wired network devices NetworkManager knows (e.g. ["enp1s0"])."""
+    _, out, _ = run(["nmcli", "-t", "-f", "DEVICE,TYPE", "device"])
+    return [p[0] for p in (nm_split(line) for line in out.splitlines()) if len(p) >= 2 and p[1] == "ethernet"]
 
 
 def saved_wifi_connections():

@@ -61,11 +61,11 @@ echo "==> Installing packages"
 apt_install() {
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    network-manager iw wireless-regdb python3 curl ca-certificates avahi-daemon openssh-server \
+    network-manager dnsmasq-base nftables iw wireless-regdb python3 curl ca-certificates avahi-daemon openssh-server \
     cage chromium fonts-dejavu-core xwayland dbus-user-session sudo speech-dispatcher espeak-ng pipewire pipewire-pulse pipewire-alsa wireplumber \
     firmware-iwlwifi firmware-atheros firmware-realtek 2>/dev/null \
   || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    network-manager iw wireless-regdb python3 curl ca-certificates avahi-daemon openssh-server \
+    network-manager dnsmasq-base nftables iw wireless-regdb python3 curl ca-certificates avahi-daemon openssh-server \
     cage chromium fonts-dejavu-core xwayland dbus-user-session sudo speech-dispatcher espeak-ng pipewire pipewire-pulse pipewire-alsa wireplumber
 }
 # (firmware packages need "non-free-firmware" in sources.list - second attempt skips them)
@@ -143,9 +143,9 @@ cat > /etc/NetworkManager/conf.d/dartbox.conf <<'EOF'
 # Disable WiFi power saving - avoids lag/disconnects with the Autodarts server
 wifi.powersave=2
 EOF
-# Captive portal: while the hotspot is active, every DNS name resolves to the box
-. /etc/dartbox/dartbox.conf
-echo "address=/#/${HOTSPOT_ADDRESS:-10.42.0.1}" > /etc/NetworkManager/dnsmasq-shared.d/dartbox-captive.conf
+# Captive portal (every DNS name -> the box) is written by dartbox-netmgr only while the setup
+# hotspot runs: NetworkManager applies this directory to every shared connection, and a display
+# on the shared cable port needs real DNS. (Older versions kept the file there all the time.)
 
 # Debian installer puts WiFi into /etc/network/interfaces -> NetworkManager would
 # ignore the adapter. Move such a WiFi config into NetworkManager instead.

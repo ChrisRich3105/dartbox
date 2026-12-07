@@ -11,7 +11,7 @@
   /api/network GET: devices, addresses, WiFi signal, IP settings of the saved profiles, options
   /api/traffic GET: the box's own download/upload (today, month, per day and hour, live counters)
   /api/ipconfig POST {"uuid", "settings"}: change IP settings (confirm/revert: /api/ipconfig/confirm|revert)
-  /api/netprefs POST {"wifi_off_on_cable": bool}
+  /api/netprefs POST {"wifi_off_on_cable": bool, "share_cable": bool}  (either or both)
   /api/...     JSON API used by the page
 
 Unknown Host headers (phones probing for captive portals while connected to
@@ -78,14 +78,23 @@ def network_info():
     """Everything the Network tab shows besides traffic."""
     devs = dartbox_net.devices()
     profs = dartbox_net.profiles()
+    prefs = dartbox_net.load_prefs()
+    cfg = load_config()
+    if prefs["share_cable"]:                    # the cable port belongs to the display: no IP settings for it
+        profs = [p for p in profs if p["type"] != "ethernet"]
+    shared = next((d for d in devs if d.get("shared")), None)
+    share = {"enabled": prefs["share_cable"], "active": bool(shared), "device": shared["device"] if shared else "",
+             "address": (shared["ip4"][0].split("/")[0] if shared and shared["ip4"] else dartbox_net.share_address(cfg["SHARE_ADDRESS"])),
+             "clients": shared.get("clients", []) if shared else [],
+             "has_cable_port": any(d["type"] == "ethernet" for d in devs)}
     # a cable port without any profile yet can still get settings (netmgr creates the profile)
     for d in devs:
-        if d["type"] == "ethernet" and not any(p["type"] == "ethernet" for p in profs):
+        if d["type"] == "ethernet" and not prefs["share_cable"] and not any(p["type"] == "ethernet" for p in profs):
             profs.append({"uuid": "new:" + d["device"], "name": d["device"], "type": "ethernet", "device": d["device"],
                           "active": False, "settings": {"method": "auto", "address": "", "prefix": 24, "gateway": "",
                                                         "dns": [], "ipv6": "auto"}})
     st = read_json(STATUS_FILE, {}) or {}
-    return {"devices": devs, "profiles": profs, "prefs": dartbox_net.load_prefs(),
+    return {"devices": devs, "profiles": profs, "prefs": prefs, "share": share,
             "pending": dartbox_net.pending_info(), "wifi_parked": bool(st.get("wifi_parked")),
             "hostname": socket.gethostname()}
 
@@ -259,7 +268,10 @@ class Handler(BaseHTTPRequestHandler):
             submit_request({"action": "ipconfirm" if path.endswith("confirm") else "iprevert"})
             return self.send(200, {"ok": True})
         if path == "/api/netprefs":
-            submit_request({"action": "netprefs", "wifi_off_on_cable": bool(data.get("wifi_off_on_cable"))})
+            prefs = {k: bool(data[k]) for k in dartbox_net.PREF_DEFAULTS if k in data}
+            if not prefs:
+                return self.send(400, {"error": "no option given"})
+            submit_request({"action": "netprefs", **prefs})
             return self.send(200, {"ok": True})
         if path == "/api/rescan":
             submit_request({"action": "rescan"})

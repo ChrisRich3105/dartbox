@@ -10,10 +10,12 @@ power button, USB reset) only drop request files into /run/dartbox/requests/:
     {"action": "ipconfig", "uuid": "...", "settings": {...}}   -> IP settings of a profile (see dartbox_net);
                                       an active connection must be confirmed within 2 minutes ("ipconfirm"),
                                       otherwise (or on "iprevert", or after a restart) the old settings return
-    {"action": "netprefs", "wifi_off_on_cable": bool}           -> network options
+    {"action": "netprefs", "wifi_off_on_cable": bool, "share_cable": bool}   -> network options
+                                      (only the keys given change)
 
-It also counts the box's traffic (dartbox_net.TrafficMeter) and, if wanted, keeps WiFi off
-while a network cable is connected.
+It also counts the box's traffic (dartbox_net.TrafficMeter), if wanted keeps WiFi off while a
+network cable is connected, and shares the box's internet over the cable port ("share_cable":
+a display without WiFi plugs in there and gets an address, the hub and the internet).
 
 State machine (checked every few seconds):
     forced hotspot              -> hotspot up
@@ -31,18 +33,20 @@ import time
 
 sys.path.insert(0, "/usr/local/lib/dartbox")
 from dartbox_common import (  # noqa: E402
-    FORCE_HOTSPOT, HOTSPOT_CON, LAST_ERROR, RUN_DIR, SCAN_CACHE, STATUS_FILE,
-    active_connections, ensure_dirs, forget_all_wifi, hotspot_active, load_config, log, nm_split,
+    CAPTIVE_CONF, FORCE_HOTSPOT, HOTSPOT_CON, LAST_ERROR, RUN_DIR, SCAN_CACHE, SHARE_CON, STATUS_FILE,
+    active_connections, ensure_dirs, ethernet_devices, forget_all_wifi, hotspot_active, load_config, log, nm_split,
     online_connection, read_json, remove, run, saved_wifi_connections, scan_networks,
     touch, wifi_iface, wifi_mac_suffix, write_json,
 )
 from dartbox_net import (  # noqa: E402
-    CONFIRM_SECONDS, IP_PENDING, PENDING_CON as NET_PENDING_CON, TrafficMeter, ipconfig_args, load_prefs,
-    read_profile, restore_args, save_prefs, validate_ipconfig, write_pending,
+    CONFIRM_SECONDS, IP_PENDING, PENDING_CON as NET_PENDING_CON, PREF_DEFAULTS, TrafficMeter, ipconfig_args,
+    load_prefs, read_profile, restore_args, save_prefs, share_address, share_args, validate_ipconfig,
+    write_pending,
 )
 
 REQ_DIR = os.path.join(RUN_DIR, "requests")
 PENDING_CON = "dartbox-pending"      # new WiFi profile while it is being tested
+SHARE_CHECK = 20                     # seconds between checks of the shared cable port
 
 
 class NetMgr:
@@ -56,6 +60,7 @@ class NetMgr:
         self.traffic = TrafficMeter()
         self.pending = read_json(IP_PENDING, None)      # unconfirmed IP change (survives a restart -> reverted)
         self.wifi_parked = None                         # WiFi switched off because of the cable (None = unknown)
+        self.share_checked = 0.0
 
     # ------------------------------------------------------------------ helpers
     @property
@@ -108,13 +113,24 @@ class NetMgr:
                      "wifi-sec.group", "ccmp", "wifi-sec.pmf", "disable"]
         run(args, check=True)
 
+    def captive(self, on):
+        """Captive-portal DNS for the hotspot (see CAPTIVE_CONF): only while the hotspot runs."""
+        if on:
+            os.makedirs(os.path.dirname(CAPTIVE_CONF), exist_ok=True)
+            with open(CAPTIVE_CONF, "w") as f:
+                f.write(f"address=/#/{self.cfg['HOTSPOT_ADDRESS']}\n")
+        else:
+            remove(CAPTIVE_CONF)
+
     def start_hotspot(self):
         log("starting hotspot", self.hotspot_ssid)
         self.cache_scan()                 # radio is free now - scan before AP takes it
         self.create_hotspot_profile()
+        self.captive(True)
         rc, _, err = run(["nmcli", "--wait", "30", "connection", "up", HOTSPOT_CON], timeout=40)
         if rc != 0:
             log("hotspot failed:", err.strip())
+            self.captive(False)
             return False
         self.hotspot_since = self.last_retry = time.monotonic()
         self.mode = "hotspot"
@@ -124,7 +140,74 @@ class NetMgr:
         if hotspot_active():
             log("stopping hotspot")
             run(["nmcli", "connection", "down", HOTSPOT_CON])
+            if os.path.exists(CAPTIVE_CONF) and self.share_active():
+                # the shared port's DHCP/DNS server may have started with the captive rule: restart it
+                self.captive(False)
+                log("restarting the shared cable port without the setup DNS")
+                run(["nmcli", "--wait", "15", "connection", "up", SHARE_CON], timeout=25)
+        self.captive(False)
         self.hotspot_since = None
+
+    # ------------------------------------------------------------------ shared cable port
+    def share_active(self):
+        return any(n == SHARE_CON for n, _, _ in active_connections())
+
+    def share_profile(self):
+        """(interface, address) of the saved share profile, or None."""
+        rc, out, _ = run(["nmcli", "-g", "connection.interface-name,ipv4.addresses", "connection", "show", SHARE_CON])
+        if rc != 0:
+            return None
+        lines = out.strip().splitlines() + ["", ""]
+        return lines[0].strip(), lines[1].strip()
+
+    def share_wanted_address(self):
+        addr = share_address(self.cfg["SHARE_ADDRESS"])
+        if addr.rsplit(".", 1)[0] == self.cfg["HOTSPOT_ADDRESS"].rsplit(".", 1)[0]:
+            addr = "10.43.0.1" if not self.cfg["HOTSPOT_ADDRESS"].startswith("10.43.0.") else "10.44.0.1"
+        return addr
+
+    def remove_share(self):
+        if self.share_profile():
+            log("cable port: sharing off")
+            run(["nmcli", "connection", "delete", SHARE_CON])
+            # NetworkManager brings the cable's normal profile back by itself (autoconnect)
+
+    def sync_share(self, force=False):
+        """Keep the shared cable profile in line with the option (every SHARE_CHECK seconds)."""
+        now = time.monotonic()
+        if not force and now - self.share_checked < SHARE_CHECK:
+            return
+        self.share_checked = now
+        if not load_prefs()["share_cable"]:
+            self.remove_share()
+            return
+        devs = ethernet_devices()
+        if not devs:
+            return                                          # no cable port (yet): e.g. USB adapter unplugged
+        prof, addr = self.share_profile(), self.share_wanted_address()
+        if prof and (prof[0] not in devs or prof[1] != f"{addr}/24"):
+            run(["nmcli", "connection", "delete", SHARE_CON])
+            prof = None
+        if not prof:
+            dev = devs[0]
+            log("cable port: sharing the internet on", dev, "as", addr)
+            rc, _, err = run(["nmcli", "connection", "add", *share_args(dev, addr)])
+            if rc != 0:
+                return self.ip_error(f"Could not share the cable port: {err.strip()}")
+            prof = (dev, f"{addr}/24")
+        if self.share_active():
+            return
+        try:
+            with open(f"/sys/class/net/{prof[0]}/carrier") as f:
+                plugged = f.read().strip() == "1"
+        except OSError:
+            plugged = False
+        if plugged:                                         # take the port over from the normal cable profile
+            if os.path.exists(CAPTIVE_CONF) and not hotspot_active():
+                self.captive(False)
+            rc, _, err = run(["nmcli", "--wait", "15", "connection", "up", SHARE_CON], timeout=25)
+            if rc != 0:
+                log("cable port: sharing did not start:", err.strip())
 
     # ------------------------------------------------------------------ client
     def try_saved_networks(self):
@@ -223,6 +306,10 @@ class NetMgr:
             _, uuid, _ = run(["nmcli", "-g", "connection.uuid", "connection", "show", "dartbox-ethernet"])
             uuid = uuid.strip().splitlines()[-1] if uuid.strip() else ""
             created = True
+        if load_prefs()["share_cable"]:
+            _, typ, _ = run(["nmcli", "-g", "connection.type", "connection", "show", uuid])
+            if uuid.startswith("new:") or typ.strip() in ("802-3-ethernet", "ethernet"):
+                return self.ip_error("The cable port shares the internet right now - switch that off first.")
         _, name, _ = run(["nmcli", "-g", "connection.id", "connection", "show", uuid])
         name = name.strip() or uuid
         old = read_profile(uuid)
@@ -266,7 +353,10 @@ class NetMgr:
             f.write(msg)
 
     def reset_wired_ip(self):
-        """Recovery (power button / USB reset): cable profiles back to automatic addresses."""
+        """Recovery (power button / USB reset): cable profiles back to automatic addresses,
+        no sharing on the cable port."""
+        save_prefs({**load_prefs(), "share_cable": False})
+        self.remove_share()
         _, out, _ = run(["nmcli", "-t", "-f", "UUID,TYPE", "connection", "show"])
         for line in out.splitlines():
             uuid, typ = (nm_split(line) + [""])[:2]
@@ -277,7 +367,7 @@ class NetMgr:
     def park_wifi(self):
         """Option 'WiFi off while a cable is connected': less traffic on the home WiFi."""
         active = active_connections()
-        cable = any(t in ("802-3-ethernet", "ethernet") for _, t, _ in active)
+        cable = any(t in ("802-3-ethernet", "ethernet") and n != SHARE_CON for n, t, _ in active)   # sharing needs WiFi
         wifi_client = any(t in ("802-11-wireless", "wifi") and n not in (HOTSPOT_CON, NET_PENDING_CON) for n, t, _ in active)
         if load_prefs()["wifi_off_on_cable"] and cable:
             if wifi_client:
@@ -289,6 +379,17 @@ class NetMgr:
             if self.wifi_parked:
                 log("WiFi back on")
             self.wifi_parked = False
+
+    def set_prefs(self, req):
+        prefs = load_prefs()
+        new = {**prefs, **{k: bool(req[k]) for k in PREF_DEFAULTS if k in req}}
+        if new["share_cable"] and not prefs["share_cable"] and not saved_wifi_connections():
+            new["share_cable"] = False
+            self.ip_error("Set up a WiFi network first - the cable port then passes on the box's WiFi internet.")
+        save_prefs(new)
+        if new["share_cable"] != prefs["share_cable"]:
+            remove(LAST_ERROR)
+            self.sync_share(force=True)
 
     # ------------------------------------------------------------------ requests
     def handle_requests(self):
@@ -320,7 +421,7 @@ class NetMgr:
             elif action == "iprevert" and self.pending:
                 self.revert_ipconfig("restored on request", report=False)
             elif action == "netprefs":
-                save_prefs({"wifi_off_on_cable": bool(req.get("wifi_off_on_cable"))})
+                self.set_prefs(req)
             elif action == "rescan" and hotspot_active():
                 # Many WiFi chips cannot scan while in AP mode: drop AP for a moment.
                 self.stop_hotspot()
@@ -341,6 +442,7 @@ class NetMgr:
             self.handle_requests()
             return
         self.handle_requests()
+        self.sync_share()
         self.park_wifi()
         now = time.monotonic()
         online = online_connection()
@@ -377,6 +479,8 @@ class NetMgr:
         log("dartbox-netmgr started")
         if self.pending:                                # restarted before the change was confirmed
             self.revert_ipconfig("the box restarted before the change was confirmed")
+        if not hotspot_active():
+            self.captive(False)                         # left over (or written by an older installer)
 
         def stop(*_):
             self.traffic.tick(force=True)

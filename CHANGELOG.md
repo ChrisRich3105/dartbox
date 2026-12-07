@@ -5,6 +5,15 @@ All notable changes. The section of a version is used as its GitHub release note
 
 Format: `## vX.Y.Z – YYYY-MM-DD`, newest first.
 
+## v1.8.0 – 2026-12-07
+
+A display next to the board, even without WiFi.
+
+- **Display on the cable port:** new option in the hub's *Network* tab – *Share the box's WiFi internet over the cable port*. Plug a display (or any device without WiFi) into the box's network port and set it to automatic addresses (DHCP). It gets its address from the box, opens the hub at `http://10.43.0.1/` – and from there the playroom, the board manager and Autodarts, which reaches the internet through the box.
+- The Network tab shows the shared port and the devices plugged into it with their addresses.
+- While sharing is on, the box goes online over WiFi only; the cable port belongs to the display. *Forget all WiFi* (also power button 5× and the USB reset stick) switches sharing off again.
+- Fixed: the setup hotspot's "every address leads to the box" rule now only applies while the hotspot runs.
+
 ## v1.7.0 – 2026-12-05
 
 Dartbox on your phone's home screen.

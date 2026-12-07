@@ -5,6 +5,8 @@
   dartbox-netmgr samples them and adds the differences to a small JSON file.
 - IP settings: validation of what the hub sends and the matching nmcli arguments.
 - Details: devices, addresses, WiFi signal, link speed (read-only, for the hub).
+- Sharing: the cable port can pass the box's internet on to one device (e.g. a display
+  without WiFi) - a NetworkManager "shared" profile with its own DHCP server and NAT.
 
 The pure functions (accumulate, traffic_summary, validate_ipconfig, ipconfig_args, …) have
 no side effects and are tested in tests/test-net.py.
@@ -14,7 +16,9 @@ import os
 import re
 import time
 
-from dartbox_common import HOTSPOT_CON, STATE_DIR, nm_split, read_json, run, write_json
+from dartbox_common import (
+    HOTSPOT_CON, SHARE_CON, STATE_DIR, active_connections, nm_split, read_json, run, write_json,
+)
 
 SYS_NET = os.environ.get("DARTBOX_SYSNET", "/sys/class/net")
 BOOT_ID = os.environ.get("DARTBOX_BOOT_ID", "/proc/sys/kernel/random/boot_id")
@@ -25,7 +29,8 @@ PENDING_CON = "dartbox-pending"
 KEEP_HOURS = 72
 KEEP_DAYS = 400
 CONFIRM_SECONDS = 120
-PREF_DEFAULTS = {"wifi_off_on_cable": False}
+PREF_DEFAULTS = {"wifi_off_on_cable": False, "share_cable": False}
+LEASES = os.environ.get("DARTBOX_NM_LEASES", "/var/lib/NetworkManager/dnsmasq-{dev}.leases")
 
 
 # ====================================================================== traffic
@@ -66,27 +71,32 @@ def _keys(now):
     return time.strftime("%Y-%m-%d", lt), time.strftime("%Y-%m-%d %H", lt)
 
 
-def _deltas(state, counters, boot):
-    """Bytes since the last sample: [rx, tx]. New boot → the counters started at zero."""
+def _deltas(state, counters, boot, skip=()):
+    """Bytes since the last sample: [rx, tx]. New boot → the counters started at zero.
+    Interfaces in `skip` (the shared cable port) are left out: what a display there loads from
+    the internet is already counted once on the box's uplink."""
     same_boot = state.get("boot") == boot
     last = state.get("last", {}) if same_boot else {}
     rx = tx = 0
     for iface, (r, t) in counters.items():
+        if iface in skip:
+            continue
         pr, pt = last.get(iface, [0, 0])
         rx += r - pr if r >= pr else r          # counter reset (interface re-created): count from zero
         tx += t - pt if t >= pt else t
     return rx, tx
 
 
-def accumulate(state, counters, boot, now):
+def accumulate(state, counters, boot, now, skip=()):
     """Add the traffic since the last sample to the day and hour buckets. Returns the new state.
-    The very first sample only sets the baseline (traffic from before Dartbox counted is unknown)."""
+    The very first sample only sets the baseline (traffic from before Dartbox counted is unknown).
+    Skipped interfaces still update the baseline, so they never count in a burst later."""
     state = {"since": state.get("since"), "boot": state.get("boot"), "last": dict(state.get("last", {})),
              "days": dict(state.get("days", {})), "hours": dict(state.get("hours", {}))}
     if state["since"] is None:
         state.update(since=now, boot=boot, last={k: list(v) for k, v in counters.items()})
         return state
-    rx, tx = _deltas(state, counters, boot)
+    rx, tx = _deltas(state, counters, boot, skip)
     day, hour = _keys(now)
     for bucket, key in ((state["days"], day), (state["hours"], hour)):
         r, t = bucket.get(key, [0, 0])
@@ -99,10 +109,11 @@ def accumulate(state, counters, boot, now):
     return state
 
 
-def traffic_summary(state, counters, boot, now, days=31, hours=48):
+def traffic_summary(state, counters, boot, now, days=31, hours=48, skip=()):
     """What the hub shows: totals, a daily and an hourly series and the live counters.
     Includes the traffic since the last saved sample, so 'today' is up to date."""
-    st = accumulate(state, counters, boot, now) if state.get("since") is not None else state
+    st = accumulate(state, counters, boot, now, skip) if state.get("since") is not None else state
+    live = [v for k, v in counters.items() if k not in skip]
     D, H = st.get("days", {}), st.get("hours", {})
     lt = time.localtime(now)
 
@@ -132,7 +143,7 @@ def traffic_summary(state, counters, boot, now, days=31, hours=48):
         "all": total(list(D)),
         "days": [{"key": day_key(k), "rx": D.get(day_key(k), [0, 0])[0], "tx": D.get(day_key(k), [0, 0])[1]} for k in range(days - 1, -1, -1)],
         "hours": [{"key": hour_key(k), "rx": H.get(hour_key(k), [0, 0])[0], "tx": H.get(hour_key(k), [0, 0])[1]} for k in range(hours - 1, -1, -1)],
-        "live": {"t": now, "rx": sum(v[0] for v in counters.values()), "tx": sum(v[1] for v in counters.values())},
+        "live": {"t": now, "rx": sum(v[0] for v in live), "tx": sum(v[1] for v in live)},
     }
 
 
@@ -152,14 +163,15 @@ class TrafficMeter:
         if not force and mono - self.last_sample < self.SAMPLE:
             return
         self.last_sample = mono
-        self.state = accumulate(self.state, read_counters(), boot_id(), time.time())
+        self.state = accumulate(self.state, read_counters(), boot_id(), time.time(), shared_devices())
         if force or mono - self.last_save >= self.SAVE:
             self.last_save = mono
             write_json(self.path, self.state)
 
 
 def load_traffic():
-    return traffic_summary(read_json(TRAFFIC_FILE, {}) or {}, read_counters(), boot_id(), time.time())
+    return traffic_summary(read_json(TRAFFIC_FILE, {}) or {}, read_counters(), boot_id(), time.time(),
+                           skip=shared_devices())
 
 
 # ====================================================================== IP settings
@@ -280,7 +292,7 @@ def profiles():
     res = []
     for line in out.splitlines():
         p = nm_split(line)
-        if len(p) < 5 or p[0] in (HOTSPOT_CON, PENDING_CON):
+        if len(p) < 5 or p[0] in (HOTSPOT_CON, PENDING_CON, SHARE_CON):
             continue
         kind = "wifi" if p[2] in ("802-11-wireless", "wifi") else "ethernet" if p[2] in ("802-3-ethernet", "ethernet") else None
         if not kind:
@@ -347,8 +359,56 @@ def devices():
             d["hotspot"] = d["connection"] == HOTSPOT_CON
         else:
             d["speed"] = link_speed(dev)
+            d["shared"] = d["connection"] == SHARE_CON
+            if d["shared"]:
+                d["clients"] = share_clients(dev)
         res.append(d)
     return res
+
+
+# ====================================================================== sharing the cable port
+def share_args(dev, address):
+    """nmcli 'connection add' arguments for the shared cable port: the box is the router
+    (address/24), hands out addresses by DHCP and passes traffic on to its own uplink (NAT)."""
+    return ["type", "ethernet", "ifname", dev, "con-name", SHARE_CON,
+            "connection.autoconnect", "yes", "connection.autoconnect-priority", "100",
+            "ipv4.method", "shared", "ipv4.addresses", f"{address}/24", "ipv6.method", "disabled"]
+
+
+def share_address(cfg_value, default="10.43.0.1"):
+    """SHARE_ADDRESS from dartbox.conf, or the default if it is not a usable private IPv4 address."""
+    a = _ip4(cfg_value)
+    if not a or not a.is_private or a.is_loopback or a.packed[3] in (0, 255):
+        return default
+    return str(a)
+
+
+def parse_leases(text, now=None):
+    """dnsmasq lease file → [{ip, mac, name}] of the devices that are still leased.
+    Line format: <expiry epoch> <mac> <ip> <hostname or *> <client id or *>"""
+    now = time.time() if now is None else now
+    out = []
+    for line in text.splitlines():
+        p = line.split()
+        if len(p) < 4 or not p[0].isdigit():
+            continue
+        if int(p[0]) and int(p[0]) < now:              # 0 = never expires
+            continue
+        out.append({"ip": p[2], "mac": p[1].upper(), "name": "" if p[3] == "*" else p[3]})
+    return out
+
+
+def share_clients(dev):
+    try:
+        with open(LEASES.format(dev=dev)) as f:
+            return parse_leases(f.read())
+    except OSError:
+        return []
+
+
+def shared_devices():
+    """Devices the shared cable profile is active on (normally none or one)."""
+    return {dev for name, _, dev in active_connections() if name == SHARE_CON and dev}
 
 
 def load_prefs():

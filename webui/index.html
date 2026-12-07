@@ -282,6 +282,13 @@
       <span class="small" id="opt-park-now"></span></span></label>
   </div>
 
+  <div class="card" id="sharecard" hidden>
+    <h2>Display on the cable port</h2>
+    <label class="chk"><input type="checkbox" id="opt-share" onchange="setShare()"> <span><b>Share the box's WiFi internet over the cable port</b><br>
+      <span class="mut small">For a display or another device without WiFi: connect it to the box's network port and set it to automatic addresses (DHCP). It gets an address from the box and can open the hub, the playroom and Autodarts. The cable port then no longer connects the box to your router – the box uses WiFi for the internet.</span></span></label>
+    <div id="share-info" class="small" style="margin-top:10px"></div>
+  </div>
+
   <div class="card">
     <h2>Maintenance</h2>
     <p class="mut">Setup mode starts the hotspot until a network is configured or the box is rebooted.</p>
@@ -383,6 +390,18 @@ const DE = {
   'Saved. They apply the next time this connection is used.': 'Gespeichert. Gilt, sobald diese Verbindung das nächste Mal benutzt wird.',
   'WiFi is off right now because the cable is connected.': 'Das WLAN ist gerade aus, weil das Kabel steckt.',
   'No cable or WiFi adapter found.': 'Kein Kabel- oder WLAN-Adapter gefunden.', 'Not connected – no address yet.': 'Nicht verbunden – noch keine Adresse.',
+  'Display on the cable port': 'Bildschirm am Kabelanschluss', "Share the box's WiFi internet over the cable port": 'WLAN-Internet der Box über den Kabelanschluss weitergeben',
+  "For a display or another device without WiFi: connect it to the box's network port and set it to automatic addresses (DHCP). It gets an address from the box and can open the hub, the playroom and Autodarts. The cable port then no longer connects the box to your router – the box uses WiFi for the internet.":
+    'Für einen Bildschirm oder ein anderes Gerät ohne WLAN: per Kabel an den Netzwerkanschluss der Box anschließen und auf automatische Adresse (DHCP) stellen. Es bekommt eine Adresse von der Box und kann Hub, Playroom und Autodarts öffnen. Der Kabelanschluss verbindet die Box dann nicht mehr mit deinem Router – die Box geht über WLAN ins Internet.',
+  'sharing internet': 'gibt Internet weiter', 'Connected devices': 'Verbundene Geräte',
+  'Sharing on {dev}. On the display, open {url}': 'Weitergabe an {dev} aktiv. Am Bildschirm {url} öffnen',
+  'Connected: {list}': 'Verbunden: {list}', 'No device has asked for an address yet.': 'Noch kein Gerät hat eine Adresse geholt.',
+  'Waiting for a device on the cable port…': 'Warte auf ein Gerät am Kabelanschluss…',
+  'Switching on…': 'Schalte ein…', 'Switching off…': 'Schalte aus…',
+  'The box is connected to your router over the cable right now. Sharing the cable port ends that connection, and the box goes online over WiFi instead. Continue?':
+    'Die Box ist gerade per Kabel mit deinem Router verbunden. Wird der Kabelanschluss weitergegeben, endet diese Verbindung und die Box geht stattdessen über WLAN online. Fortfahren?',
+  "Counted since {d}. Only the box itself: Autodarts, updates, caller voices, the box's screen and the pages it serves to phones and PCs – and the internet of a display on the shared cable port. Not the other devices in your network.":
+    'Gezählt seit {d}. Nur die Box selbst: Autodarts, Updates, Caller-Stimmen, der Bildschirm der Box und die Seiten, die sie an Handys und PCs liefert – und das Internet eines Bildschirms am weitergegebenen Kabelanschluss. Nicht die anderen Geräte in deinem Netz.',
 };
 let LANG = 'en';
 function t(s, v = {}) {
@@ -551,13 +570,14 @@ async function netInfo(){
   const row = (k, v) => v ? `<div class="row"><span class="mut">${t(k)}</span><span>${v}</span></div>` : '';
   $('devs').innerHTML = N.devices.map(d => {
     const wifi = d.type === 'wifi', l = d.link || {};
-    const state = wifi && N.wifi_parked && !d.connected ? 'off (cable connected)' : d.hotspot ? 'hotspot' : d.connected ? 'connected' : 'not connected';
+    const state = wifi && N.wifi_parked && !d.connected ? 'off (cable connected)' : d.hotspot ? 'hotspot' : d.shared ? 'sharing internet' : d.connected ? 'connected' : 'not connected';
     const cls = d.connected && !d.hotspot ? 'online' : d.hotspot ? 'hotspot' : 'offline';
     return `<div class="dev"><h3>${wifi ? '📶 ' + t('WiFi') : '🔌 ' + t('Cable')} <span class="mut small">${esc(d.device)}</span> <span class="pill ${cls}">${t(state)}</span></h3>
       ${row('Network', esc(wifi ? (l.ssid || d.connection) : d.connection))}
       ${row('IP address', d.ip4.map(esc).join('<br>'))}
       ${row('Gateway', esc(d.gateway))}
       ${row('DNS', d.dns.map(esc).join(', '))}
+      ${d.shared ? row('Connected devices', (d.clients || []).map(c => esc((c.name ? c.name + ' – ' : '') + c.ip)).join('<br>') || '–') : ''}
       ${wifi && l.signal_dbm !== undefined ? row('Signal', `${l.signal_dbm} dBm (${t(quality(l.signal_dbm))})`) : ''}
       ${wifi && l.band ? row('Link', `${l.freq < 3000 ? num(2.4, 1) : l.freq < 5925 ? 5 : 6} GHz, ${t('channel {c}', { c: l.channel })}${l.tx_mbit ? ` · ${num(l.tx_mbit)} Mbit/s` : ''}`) : ''}
       ${!wifi && d.speed ? row('Speed', `${num(d.speed)} Mbit/s`) : ''}
@@ -573,6 +593,33 @@ async function netInfo(){
   if (!ipTouched) ipFill();
   $('opt-park').checked = !!N.prefs.wifi_off_on_cable;
   $('opt-park-now').textContent = N.wifi_parked ? ' ' + t('WiFi is off right now because the cable is connected.') : '';
+  shareInfo();
+}
+
+// sharing the cable port (display without WiFi)
+let shareBusy = null;
+function shareInfo(){
+  const sh = N && N.share; if (!sh) return;
+  $('sharecard').hidden = !sh.has_cable_port && !sh.enabled;
+  if (shareBusy === null || shareBusy === sh.enabled) { $('opt-share').checked = sh.enabled; shareBusy = null; }
+  const el = $('share-info');
+  if (shareBusy !== null) { el.textContent = t(shareBusy ? 'Switching on…' : 'Switching off…'); return; }
+  if (!sh.enabled) { el.textContent = ''; return; }
+  if (!sh.active) { el.innerHTML = `<span class="mut">${t('Waiting for a device on the cable port…')}</span>`; return; }
+  const url = `http://${esc(sh.address)}/`;
+  el.innerHTML = t('Sharing on {dev}. On the display, open {url}', { dev: esc(sh.device), url: `<b>${url}</b>` }) + '<br><span class="mut">'
+    + (sh.clients.length ? t('Connected: {list}', { list: sh.clients.map(c => esc((c.name ? c.name + ' – ' : '') + c.ip)).join(', ') })
+                         : t('No device has asked for an address yet.')) + '</span>';
+}
+async function setShare(){
+  const on = $('opt-share').checked;
+  const viaCable = N && N.devices.some(d => d.type === 'ethernet' && d.connected && !d.shared && d.gateway);
+  if (on && viaCable && !confirm(t('The box is connected to your router over the cable right now. Sharing the cable port ends that connection, and the box goes online over WiFi instead. Continue?'))) {
+    $('opt-share').checked = false; return;
+  }
+  shareBusy = on; shareInfo();
+  await fetch('/api/netprefs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ share_cable: on }) });
+  setTimeout(() => { shareBusy = null; status(); netInfo(); }, 5000);
 }
 
 function ipProfile(){ return (N && N.profiles.find(p => p.uuid === $('ip-prof').value)) || null; }
@@ -637,6 +684,9 @@ const NET_ERR_DE = [
   [/^a fixed address needs a DNS server.*/, 'Eine feste Adresse braucht einen DNS-Server (meist der Router, also das Gateway).'],
   [/^DNS server '(.*)' is not an IPv4 address$/, "DNS-Server '$1' ist keine IPv4-Adresse."],
   [/^at most 3 DNS servers$/, 'Höchstens 3 DNS-Server.'],
+  [/^Set up a WiFi network first.*/, 'Richte zuerst ein WLAN ein – der Kabelanschluss gibt dann das WLAN-Internet der Box weiter.'],
+  [/^The cable port shares the internet right now.*/, 'Der Kabelanschluss gibt gerade Internet weiter – schalte das zuerst aus.'],
+  [/^Could not share the cable port: (.*)$/, 'Kabelanschluss konnte nicht weitergegeben werden: $1'],
   [/^The previous IP settings of '(.*)' were restored: not confirmed within 2 minutes\.$/, "Die vorherigen IP-Einstellungen von '$1' sind zurück: nicht innerhalb von 2 Minuten bestätigt."],
   [/^The previous IP settings of '(.*)' were restored: the box restarted before the change was confirmed\.$/, "Die vorherigen IP-Einstellungen von '$1' sind zurück: die Box wurde vor dem Bestätigen neu gestartet."],
   [/^The previous IP settings of '(.*)' were restored: the connection did not come up \((.*)\)\.$/, "Die vorherigen IP-Einstellungen von '$1' sind zurück: die Verbindung kam nicht zustande ($2)."],
@@ -674,7 +724,8 @@ async function traffic(){
   const tile = (k, v) => `<div><span class="mut small">${t(k)}</span><b>${fmtBytes(v.rx + v.tx)}</b><small>↓ ${fmtBytes(v.rx)} · ↑ ${fmtBytes(v.tx)}</small></div>`;
   $('tr-tiles').innerHTML = tile('Today', TR.today) + tile('Yesterday', TR.yesterday) + tile('This month', TR.month) + tile('Last 30 days', TR.last30);
   $('tr-note').textContent = TR.since
-    ? t("Counted since {d}. Only the box itself: Autodarts, updates, caller voices, the box's screen and the pages it serves to phones and PCs – not the other devices in your network.", { d: new Date(TR.since * 1000).toLocaleDateString(LOC()) })
+    ? t((N && N.share && N.share.active) ? "Counted since {d}. Only the box itself: Autodarts, updates, caller voices, the box's screen and the pages it serves to phones and PCs – and the internet of a display on the shared cable port. Not the other devices in your network."
+        : "Counted since {d}. Only the box itself: Autodarts, updates, caller voices, the box's screen and the pages it serves to phones and PCs – not the other devices in your network.", { d: new Date(TR.since * 1000).toLocaleDateString(LOC()) })
     : t('Counting starts within a minute of the first start of this version.');
   drawTraffic();
 }
