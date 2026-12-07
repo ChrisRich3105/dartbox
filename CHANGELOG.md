@@ -5,6 +5,16 @@ All notable changes. The section of a version is used as its GitHub release note
 
 Format: `## vX.Y.Z – YYYY-MM-DD`, newest first.
 
+## v1.9.0 – 2026-12-07
+
+Start over with a clean box.
+
+- **Reset** (hub → System): delete *results and statistics* (all recorded games and training sessions, the league tables, a running game), *players*, the *data-usage counter* – each on its own or all together. Type `RESET` to confirm.
+- **Undo:** before anything is deleted the box saves a backup, and *Undo* puts players and results back. Each undo goes one reset further back.
+- **Complete wipe:** tick *Backups too* to also delete the update and reset backups – they hold copies of names and results. Use it before giving the box away; there is no undo then.
+- Over SSH: `sudo dartbox-ctl reset` (options `--keep-players`, `--traffic`, `--backups`, `--all`, `--yes`) and `sudo dartbox-ctl reset-undo`.
+- WiFi, network and box settings are never touched by a reset.
+
 ## v1.8.0 – 2026-12-07
 
 A display next to the board, even without WiFi.

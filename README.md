@@ -199,7 +199,7 @@ sudo reboot
 | **Home** | Tiles for *Autodarts*, *Board manager* and *Local playroom*. On a phone, **Show on the dartbox screen** switches what the monitor shows (Autodarts / board manager / playroom / hub / reload). |
 | **Board** | The Autodarts board manager (cameras, calibration). |
 | **Network** | Cable and WiFi at a glance: addresses, gateway, DNS, WiFi signal (dBm), band, channel and speed, cable link speed. **Data used by the box** – today, yesterday, this month, last 30 days, live rate and a chart per day (30 days) or hour (48 hours). Connect to a WiFi, setup mode, forget all networks. **IP settings** per connection: automatic (DHCP) or a fixed address, own DNS servers, IPv6 on/off – a change to the active connection must be confirmed within 2 minutes, otherwise the old settings come back by themselves. Option: **switch WiFi off while a cable is connected**. **Display on the cable port:** share the box's WiFi internet over its network port, so a display (or any device) without WiFi can be plugged straight into the box – it gets an address by DHCP, opens the hub at `http://10.43.0.1/` and reaches Autodarts through the box. |
-| **System** | Installed version, updates with release notes, rollback. |
+| **System** | Installed version, updates with release notes, rollback. **Reset:** delete results and statistics (game history, league), players, the data-usage counter – and for a complete wipe the backups too. Type `RESET` to confirm; a backup is made first, so *Undo* brings everything back (unless the backups were deleted). |
 
 On the box's own screen, every page has a small **🎯** button bottom-left that brings you back to the hub (on the playroom, use the *Hub* link at the top instead – the 🎯 would cover the keypad).
 
@@ -367,7 +367,7 @@ bin/dartbox-selftest        post-update self-test
 bin/dartbox-kiosk           monitor detection + cage/Chromium
 bin/dartbox-button          power-button multi-press
 bin/dartbox-usbreset        USB stick reset/config (udev)
-bin/dartbox-ctl             small CLI (status / hotspot / forget / connect)
+bin/dartbox-ctl             small CLI (status / hotspot / forget / connect / reset / reset-undo)
 lib/dartbox_common.py       shared helpers
 webui/index.html            the hub
 playroom/                   playroom web app (plain ES modules, no build step):

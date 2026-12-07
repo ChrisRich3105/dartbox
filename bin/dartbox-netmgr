@@ -10,6 +10,7 @@ power button, USB reset) only drop request files into /run/dartbox/requests/:
     {"action": "ipconfig", "uuid": "...", "settings": {...}}   -> IP settings of a profile (see dartbox_net);
                                       an active connection must be confirmed within 2 minutes ("ipconfirm"),
                                       otherwise (or on "iprevert", or after a restart) the old settings return
+    {"action": "traffic_reset"}    -> data-usage counter back to zero (hub -> System -> Reset)
     {"action": "netprefs", "wifi_off_on_cable": bool, "share_cable": bool}   -> network options
                                       (only the keys given change)
 
@@ -420,6 +421,8 @@ class NetMgr:
                 write_pending(None)
             elif action == "iprevert" and self.pending:
                 self.revert_ipconfig("restored on request", report=False)
+            elif action == "traffic_reset":
+                self.traffic.reset()
             elif action == "netprefs":
                 self.set_prefs(req)
             elif action == "rescan" and hotspot_active():

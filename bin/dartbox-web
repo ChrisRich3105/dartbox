@@ -12,6 +12,9 @@
   /api/traffic GET: the box's own download/upload (today, month, per day and hour, live counters)
   /api/ipconfig POST {"uuid", "settings"}: change IP settings (confirm/revert: /api/ipconfig/confirm|revert)
   /api/netprefs POST {"wifi_off_on_cable": bool, "share_cable": bool}  (either or both)
+  /api/reset   GET: what there is to reset (players, games, backups, undo)
+               POST {"parts": ["results", "players", "traffic", "backups"], "confirm": "RESET"}
+               POST /api/reset/undo: put the data from before the last reset back
   /api/...     JSON API used by the page
 
 Unknown Host headers (phones probing for captive portals while connected to
@@ -24,6 +27,7 @@ import re
 import socket
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -34,6 +38,7 @@ from dartbox_common import (  # noqa: E402
     scan_networks, submit_request, view_urls,
 )
 import dartbox_net  # noqa: E402
+import dartbox_reset  # noqa: E402
 
 # Latest "show this on the screen" command. seq starts time-based so a web
 # server restart never looks like an old command to the kiosk extension.
@@ -205,6 +210,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, dict(KIOSK_CMD))
         if path == "/api/network":
             return self.send(200, network_info())
+        if path == "/api/reset":
+            return self.send(200, dartbox_reset.summary())
         if path == "/api/traffic":
             return self.send(200, dartbox_net.load_traffic())
         if path == "/api/networks":
@@ -273,6 +280,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, {"error": "no option given"})
             submit_request({"action": "netprefs", **prefs})
             return self.send(200, {"ok": True})
+        if path == "/api/reset":
+            parts = data.get("parts")
+            if not isinstance(parts, list) or not set(parts) & set(dartbox_reset.PARTS):
+                return self.send(400, {"error": "nothing selected"})
+            if str(data.get("confirm", "")).strip().upper() != "RESET":
+                return self.send(400, {"error": "type RESET to confirm"})
+            try:
+                res = dartbox_reset.reset([str(p) for p in parts])
+            except OSError as e:
+                return self.send(500, {"error": f"reset failed: {e}"})
+            return self.send(200, {"ok": True, **res, "summary": dartbox_reset.summary()})
+        if path == "/api/reset/undo":
+            try:
+                res = dartbox_reset.undo()
+            except FileNotFoundError as e:
+                return self.send(409, {"error": str(e)})
+            except (OSError, tarfile.TarError) as e:
+                return self.send(500, {"error": f"undo failed: {e}"})
+            return self.send(200, {"ok": True, **res, "summary": dartbox_reset.summary()})
         if path == "/api/rescan":
             submit_request({"action": "rescan"})
             return self.send(200, {"ok": True})

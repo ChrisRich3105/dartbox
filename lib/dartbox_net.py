@@ -169,6 +169,13 @@ class TrafficMeter:
             write_json(self.path, self.state)
 
 
+    def reset(self):
+        """Start counting from zero (hub -> System -> Reset). The next sample sets a new baseline."""
+        self.state = {}
+        self.last_sample = 0.0
+        write_json(self.path, self.state)
+
+
 def load_traffic():
     return traffic_summary(read_json(TRAFFIC_FILE, {}) or {}, read_counters(), boot_id(), time.time(),
                            skip=shared_devices())

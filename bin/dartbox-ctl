@@ -5,12 +5,63 @@
   dartbox-ctl hotspot                 enter setup hotspot mode
   dartbox-ctl forget                  forget all WiFi + hotspot
   dartbox-ctl connect SSID [PASSWORD]
+  dartbox-ctl reset [--keep-players] [--traffic] [--backups] [--yes]
+                                      delete results, statistics, league and players (a backup is
+                                      kept for undo unless --backups also deletes all backups)
+  dartbox-ctl reset --all [--yes]     everything above: a box as good as new (no undo)
+  dartbox-ctl reset-undo              put the data from before the last reset back
 """
 import json
 import sys
 
 sys.path.insert(0, "/usr/local/lib/dartbox")
 from dartbox_common import STATUS_FILE, read_json, submit_request  # noqa: E402
+import dartbox_reset  # noqa: E402
+
+
+def cmd_reset(args):
+    unknown = [a for a in args if a not in ("--keep-players", "--traffic", "--backups", "--all", "--yes", "-y")]
+    if unknown:
+        print(f"unknown option: {unknown[0]}\n" + __doc__)
+        return 1
+    parts = ["results"]
+    if "--keep-players" not in args:
+        parts.append("players")
+    if "--traffic" in args or "--all" in args:
+        parts.append("traffic")
+    if "--backups" in args or "--all" in args:
+        parts.append("backups")
+    if "--all" in args and "players" not in parts:
+        parts.append("players")
+    s = dartbox_reset.summary()
+    print(f"This deletes: {', '.join(parts)}")
+    print(f"  {s['players']} players, {s['games']} recorded games/sessions"
+          + (", a running game" if s["running_game"] else "")
+          + (f", {s['backups']} backups" if "backups" in parts else ""))
+    print("  No undo: the backups are deleted too." if "backups" in parts
+          else "  Undo with: dartbox-ctl reset-undo")
+    if "--yes" not in args and "-y" not in args:
+        try:
+            if input("Type RESET to continue: ").strip().upper() != "RESET":
+                print("Cancelled.")
+                return 1
+        except EOFError:
+            print("Cancelled (no confirmation; use --yes in scripts).")
+            return 1
+    res = dartbox_reset.reset(parts)
+    print("Done." + (f" Backup: {res['backup']}" if res["backup"] else ""))
+    return 0
+
+
+def cmd_undo():
+    try:
+        res = dartbox_reset.undo()
+    except FileNotFoundError as e:
+        print(f"Nothing to undo: {e}.")
+        return 1
+    print(f"Restored {res['restored']}."
+          + (f" What was there before is saved as {res['saved_current']}." if res["saved_current"] else ""))
+    return 0
 
 
 def main(argv):
@@ -21,6 +72,10 @@ def main(argv):
         submit_request({"action": "hotspot"})
     elif cmd == "forget":
         submit_request({"action": "forget_all"})
+    elif cmd == "reset":
+        return cmd_reset(argv[2:])
+    elif cmd == "reset-undo":
+        return cmd_undo()
     elif cmd == "connect" and len(argv) >= 3:
         submit_request({"action": "connect", "ssid": argv[2],
                         "password": argv[3] if len(argv) > 3 else ""})

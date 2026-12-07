@@ -99,6 +99,7 @@
   select { width:100%; padding:11px; margin:6px 0 10px; border-radius:8px; border:1px solid #3a3f48; background:#121418; color:var(--fg); font:inherit; font-size:16px; }
   .banner.warn { background:#3d2a05; border-color:#a36b00; }
   .small { font-size:13px; }
+  label.chk.rs { margin:0 0 12px; }
   @media (max-width:520px) { .grid2 { grid-template-columns:1fr; } }
 </style>
 </head>
@@ -194,6 +195,18 @@
     <p class="mut" style="margin:0">The box checks for new releases every few hours. Updating keeps your settings, players and statistics.
       Before installing, a backup is made; after installing, a self-test runs. If anything fails, the box goes back to the
       previous version automatically. You can also roll back by hand at any time.</p>
+  </div>
+
+  <div class="card" id="resetcard">
+    <h2>Reset</h2>
+    <p class="mut" style="margin-top:0">Start over with an empty box. WiFi, network and box settings stay as they are.</p>
+    <label class="chk rs"><input type="checkbox" id="rs-results" checked onchange="rsCheck()"> <span><b>Results and statistics</b><br><span class="mut small" id="rs-results-sub"></span></span></label>
+    <label class="chk rs"><input type="checkbox" id="rs-players" checked onchange="rsCheck()"> <span><b>Players</b><br><span class="mut small" id="rs-players-sub"></span></span></label>
+    <label class="chk rs"><input type="checkbox" id="rs-traffic" onchange="rsCheck()"> <span><b>Data usage counter</b><br><span class="mut small">The counter in the Network tab.</span></span></label>
+    <label class="chk rs"><input type="checkbox" id="rs-backups" onchange="rsCheck()"> <span><b>Backups too</b><br><span class="mut small">Update and reset backups contain copies of names and results. Delete them for a complete wipe, e.g. before giving the box away – the reset can then not be undone.</span></span></label>
+    <label>Type RESET to confirm<input id="rs-confirm" autocomplete="off" autocapitalize="characters" placeholder="RESET" oninput="rsCheck()"></label>
+    <div class="btns"><button class="danger" id="rs-go" onclick="doReset()" disabled>Reset</button><button class="sec" id="rs-undo" onclick="undoReset()" hidden></button></div>
+    <div id="rs-msg" class="small" style="margin-top:8px"></div>
   </div>
 
   <div class="card" id="supportcard" hidden>
@@ -390,6 +403,19 @@ const DE = {
   'Saved. They apply the next time this connection is used.': 'Gespeichert. Gilt, sobald diese Verbindung das nächste Mal benutzt wird.',
   'WiFi is off right now because the cable is connected.': 'Das WLAN ist gerade aus, weil das Kabel steckt.',
   'No cable or WiFi adapter found.': 'Kein Kabel- oder WLAN-Adapter gefunden.', 'Not connected – no address yet.': 'Nicht verbunden – noch keine Adresse.',
+  'Reset': 'Zurücksetzen', 'Start over with an empty box. WiFi, network and box settings stay as they are.': 'Neu anfangen mit einer leeren Box. WLAN-, Netzwerk- und Box-Einstellungen bleiben, wie sie sind.',
+  'Results and statistics': 'Ergebnisse und Statistik', 'Players': 'Spieler', 'Data usage counter': 'Datenverbrauch-Zähler',
+  'The counter in the Network tab.': 'Der Zähler im Netzwerk-Tab.', 'Backups too': 'Auch die Backups',
+  'Update and reset backups contain copies of names and results. Delete them for a complete wipe, e.g. before giving the box away – the reset can then not be undone.':
+    'Update- und Reset-Backups enthalten Kopien von Namen und Ergebnissen. Für eine komplette Löschung mitlöschen, z. B. bevor du die Box weitergibst – dann lässt sich das Zurücksetzen nicht rückgängig machen.',
+  'Type RESET to confirm': 'Zum Bestätigen RESET eingeben',
+  '{n} recorded games and training sessions, league tables': '{n} gespeicherte Spiele und Trainings, Liga-Tabellen', 'a game is running': 'ein Spiel läuft gerade',
+  '{n} players': '{n} Spieler', 'Undo the reset of {d}': 'Zurücksetzen vom {d} rückgängig machen', 'Reset failed': 'Zurücksetzen fehlgeschlagen',
+  'Done.': 'Erledigt.', 'Changed your mind? "Undo" puts everything back.': 'Doch nicht? „Rückgängig“ holt alles zurück.',
+  'Open playroom pages: reload them.': 'Offene Playroom-Seiten bitte neu laden.',
+  'Put the players and results from before the reset back? Games played since then are replaced (a backup of them is kept).':
+    'Spieler und Ergebnisse von vor dem Zurücksetzen zurückholen? Seitdem gespielte Spiele werden ersetzt (davon bleibt ein Backup).',
+  'Restored.': 'Wiederhergestellt.', 'Undo failed': 'Rückgängig machen fehlgeschlagen',
   'Display on the cable port': 'Bildschirm am Kabelanschluss', "Share the box's WiFi internet over the cable port": 'WLAN-Internet der Box über den Kabelanschluss weitergeben',
   "For a display or another device without WiFi: connect it to the box's network port and set it to automatic addresses (DHCP). It gets an address from the box and can open the hub, the playroom and Autodarts. The cable port then no longer connects the box to your router – the box uses WiFi for the internet.":
     'Für einen Bildschirm oder ein anderes Gerät ohne WLAN: per Kabel an den Netzwerkanschluss der Box anschließen und auf automatische Adresse (DHCP) stellen. Es bekommt eine Adresse von der Box und kann Hub, Playroom und Autodarts öffnen. Der Kabelanschluss verbindet die Box dann nicht mehr mit deinem Router – die Box geht über WLAN ins Internet.',
@@ -435,7 +461,7 @@ function showTab(){
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('active', a.dataset.tab === tab));
   if (tab === 'board' && S.views && !$('bm-frame').src) $('bm-frame').src = forMe(S.views.board);
   if (tab === 'wifi') { networks(); netInfo(); traffic(); }
-  if (tab === 'system') loadUpdate();
+  if (tab === 'system') { loadUpdate(); loadReset(); }
 }
 window.addEventListener('hashchange', showTab);
 
@@ -870,6 +896,41 @@ async function rollback(){
   const j = await r.json().catch(() => ({}));
   if (!r.ok) alert(j.error || t('Could not start the rollback'));
   setTimeout(loadUpdate, 800);
+}
+
+// ---------------------------------------------------------------- reset (System tab)
+const RS_PARTS = ['results', 'players', 'traffic', 'backups'];
+let R = null;
+async function loadReset(){
+  try { R = await (await fetch('/api/reset')).json(); } catch(e) { return; }
+  $('rs-results-sub').textContent = t('{n} recorded games and training sessions, league tables', { n: R.games })
+    + (R.running_game ? ' · ' + t('a game is running') : '');
+  $('rs-players-sub').textContent = t('{n} players', { n: R.players });
+  $('rs-undo').hidden = !R.undo;
+  if (R.undo) $('rs-undo').textContent = t('Undo the reset of {d}', { d: new Date(R.undo.time * 1000).toLocaleString(LOC()) });
+  rsCheck();
+}
+function rsCheck(){
+  const any = RS_PARTS.some(k => $('rs-' + k).checked);
+  $('rs-go').disabled = !any || $('rs-confirm').value.trim().toUpperCase() !== 'RESET';
+}
+async function doReset(){
+  const parts = RS_PARTS.filter(k => $('rs-' + k).checked);
+  $('rs-go').disabled = true;
+  const r = await fetch('/api/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ parts, confirm: $('rs-confirm').value }) });
+  const j = await r.json().catch(() => ({}));
+  $('rs-confirm').value = '';
+  if (!r.ok) { $('rs-msg').innerHTML = `<span class="err">${esc(j.error || t('Reset failed'))}</span>`; return loadReset(); }
+  $('rs-msg').textContent = t('Done.') + ' ' + (j.backup ? t('Changed your mind? "Undo" puts everything back.') : '')
+    + ((parts.includes('results') || parts.includes('players')) ? ' ' + t('Open playroom pages: reload them.') : '');
+  loadReset();
+}
+async function undoReset(){
+  if (!R || !R.undo || !confirm(t('Put the players and results from before the reset back? Games played since then are replaced (a backup of them is kept).'))) return;
+  const r = await fetch('/api/reset/undo', { method: 'POST' });
+  const j = await r.json().catch(() => ({}));
+  $('rs-msg').innerHTML = r.ok ? esc(t('Restored.') + ' ' + t('Open playroom pages: reload them.')) : `<span class="err">${esc(j.error || t('Undo failed'))}</span>`;
+  loadReset();
 }
 
 setLanguage('auto');
