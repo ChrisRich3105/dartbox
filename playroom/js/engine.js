@@ -25,8 +25,28 @@
 //
 // Events: every action appends {type, …} to game.events (not part of the saved state). The UI
 // turns them into sounds, effects and caller lines: dart, turn, hit, bust, score, 180, checkout,
-// leg, match, plus game specific ones (shanghai, whitehorse, killer, out, halved, gotcha, fail).
+// leg, match, place, plus game specific ones (shanghai, whitehorse, killer, out, halved, gotcha, fail).
+//
+// Places: when the match ends, s.places gives every side its finishing place (1 = best, equal
+// places = a tie) or null while it is undecided. Places go by sets and legs won, then by the
+// last leg: who got through it (s.finish, the winner first), the standing when the round limit
+// ended it (everyone threw the same rounds) or the order players were knocked out. Sides still
+// racing in the last leg with the same sets and legs stay undecided. Two or more undecided can
+// play on (playOn) – only within that last leg: the sides with a place sit out (s.done, s.out),
+// the others carry on, and the next one through takes the next place. Legs won don't change.
+// Stopping (stopPlayOn) keeps the places reached; s.winner always stays the match winner.
 import { MISS, posFits } from './darts.js';
+
+/** the place the undecided sides share: the first place no placed side holds (a tie for place p by k sides holds p … p+k-1) */
+export function openPlace(places) {
+  const count = {};
+  for (const p of places) if (p !== null && p !== undefined) count[p] = (count[p] || 0) + 1;
+  const held = new Set();
+  for (const [p, c] of Object.entries(count)) for (let k = 0; k < c; k++) held.add(+p + k);
+  let k = 1;
+  while (held.has(k)) k++;
+  return k;
+}
 
 export function defaultsOf(settings) {
   const o = {};
@@ -54,6 +74,7 @@ export class Game {
       this.s.hist = this.s.hist || Array.from({ length: np }, () => ({}));
       this.s.pos = this.s.pos || Array.from({ length: np }, () => []);
       this.s.trace = this.s.trace || Array.from({ length: n }, () => []);
+      this.fixState();
       return;
     }
     const { sides, people } = Game.makeSides(players, this.constructor.teams ? +this.cfg.teams || 0 : 0);
@@ -65,6 +86,7 @@ export class Game {
       visit: [], visitClosed: false, visitCommitted: false, visitNo: 0, visitOwner: 0,
       leg: 1, set: 1, legsWon: Array(n).fill(0), setsWon: Array(n).fill(0),
       round: 1, legWinner: null, matchOver: false, winner: null, ranking: null,
+      places: null, finish: [], done: Array(n).fill(false), byRounds: false, playOn: false,
       out: Array(n).fill(false),
       msg: null,
       g: {},                                     // game specific state
@@ -96,6 +118,14 @@ export class Game {
     return { sides, people };
   }
 
+  /** fields a game saved by an older version (or an undo step of it) may lack */
+  fixState() {
+    const s = this.s, n = s.players.length;
+    if (!s.finish) s.finish = s.matchOver && s.winner !== null && s.winner !== undefined ? [s.winner] : [];
+    if (!s.done) s.done = Array(n).fill(false);
+    if (s.playOn === undefined) s.playOn = false;
+  }
+
   // ------------------------------------------------------------ hooks (defaults)
   initMatch() {}
   initStats() { return { darts: 0 }; }
@@ -107,7 +137,7 @@ export class Game {
   maxRounds() { return 0; }
   decideByRounds() {
     const best = this.bestBy((i) => this.standing(i));
-    const tied = [...Array(this.n).keys()].some((i) => i !== best && this.standing(i) === this.standing(best));
+    const tied = [...Array(this.n).keys()].some((i) => i !== best && !this.s.done[i] && this.standing(i) === this.standing(best));
     return tied ? null : best;
   }
   standing() { return 0; }
@@ -147,7 +177,8 @@ export class Game {
       name: this.name(i), big, sub,
       active: i === s.cur && !s.matchOver && s.legWinner === null,
       out: s.out[i], legs: s.legsWon[i], sets: s.setsWon[i],
-      winner: s.legWinner === i, up: s.people ? this.throwerName(i) : '', ...extra,
+      winner: s.legWinner === i, up: s.people ? this.throwerName(i) : '',
+      place: s.playOn && !s.matchOver && s.done[i] ? s.places[i] : 0, ...extra,
     };
   }
 
@@ -183,11 +214,12 @@ export class Game {
   setsToWin() { return +this.cfg.sets || 1; }
   msg(text, kind = 'info') { this.s.msg = { text, kind, t: Date.now() }; }
 
-  /** index with the best value of f (ties -> earlier in turn order of this leg) */
+  /** index with the best value of f (ties -> earlier in turn order of this leg); sides sitting out a play-on are skipped */
   bestBy(f, lowest = false) {
     let best = -1, bv = null;
     for (let k = 0; k < this.n; k++) {
       const i = (this.s.legStarter + k) % this.n;
+      if (this.s.done[i]) continue;
       const v = f(i);
       if (best < 0 || (lowest ? v < bv : v > bv)) { best = i; bv = v; }
     }
@@ -257,6 +289,7 @@ export class Game {
   undo() {
     if (!this.undoStack.length) return false;
     this.s = JSON.parse(this.undoStack.pop());
+    this.fixState();
     return true;
   }
 
@@ -328,6 +361,7 @@ export class Game {
       this.onRoundEnd();
       const mr = this.maxRounds();
       if (s.legWinner === null && mr && s.round > mr) {
+        s.byRounds = true;               // everyone threw the same rounds: the standing decides every place
         const w = this.decideByRounds();
         if (w === null) this.drawLeg('Round limit reached'); else this.winLeg(w, 'Round limit reached');
         return;
@@ -342,6 +376,13 @@ export class Game {
     s.legWinner = i;                 // set first: onVisitEnd may look at it
     this.commitVisit();
     s.visitClosed = true;
+    if (s.playOn) {                  // playing on: i is through and takes the next place; legs won stay
+      s.finish.push(i);
+      this.endMatch();
+      this.emit('place', { i, place: s.places[i] });
+      this.msg(`${this.name(i)} takes place ${s.places[i]}`, 'win');
+      return;
+    }
     s.legsWon[i]++;
     this.onLegWon(i);
     let matchWon = false;
@@ -356,9 +397,9 @@ export class Game {
     }
     this.emit(matchWon ? 'match' : 'leg', { i });
     if (matchWon) {
-      s.matchOver = true;
       s.winner = i;
-      s.ranking = this.ranking();
+      s.finish = [i];
+      this.endMatch();
       this.msg(`${this.name(i)} wins!`, 'win');
     } else {
       this.msg(text ? `${text} – ${this.name(i)} wins the leg` : `${this.name(i)} wins the leg`, 'win');
@@ -372,10 +413,10 @@ export class Game {
     s.legWinner = -1;
     this.commitVisit();
     s.visitClosed = true;
-    if (this.legsToWin() <= 1 && this.setsToWin() <= 1) {     // single leg: the match ends in a draw
-      s.matchOver = true;
+    if (s.playOn) this.endMatch();                             // round limit while playing on: the standing places the rest
+    else if (this.legsToWin() <= 1 && this.setsToWin() <= 1) {  // single leg: the match ends in a draw
       s.winner = null;
-      s.ranking = this.ranking();
+      this.endMatch();
     }
     this.msg(text ? `${text} – draw` : 'Draw', 'win');
   }
@@ -393,6 +434,7 @@ export class Game {
       s.leg++;
     }
     s.legWinner = null;
+    s.byRounds = false;
     s.legStarter = (s.legStarter + 1) % this.n;
     s.cur = s.legStarter;
     s.round = 1;
@@ -403,12 +445,80 @@ export class Game {
     this.beginVisit();
   }
 
+  /** the match is over (won, drawn or a play-on ended): decide the places */
+  endMatch() {
+    const s = this.s;
+    s.matchOver = true;
+    s.places = this.computePlaces();
+    s.ranking = this.ranking();
+  }
+
+  /** place of every side, null = undecided (see the notes at the top) */
+  computePlaces() {
+    const s = this.s, oo = this.g.outOrder || [], places = Array(this.n).fill(null);
+    // the last leg: through it (in order) > standing at the round limit > still racing (undecided) > knocked out
+    const lastLeg = (i) => {
+      if (s.finish.includes(i)) return { tier: 3, v: -s.finish.indexOf(i) };
+      if (s.byRounds) return { tier: 2, v: this.standing(i) };
+      if (oo.includes(i)) return { tier: 0, v: oo.indexOf(i) };       // later out = better
+      return { tier: 1, v: 0 };
+    };
+    const all = [...Array(this.n).keys()].map((i) => ({ i, sets: s.setsWon[i], legs: s.legsWon[i], ...lastLeg(i) }));
+    const cmp = (a, b) => (b.sets - a.sets) || (b.legs - a.legs) || (b.tier - a.tier) || (b.v - a.v);
+    all.sort(cmp);
+    let pos = 0;
+    for (let a = 0; a < all.length;) {
+      let b = a + 1;
+      while (b < all.length && cmp(all[a], all[b]) === 0) b++;
+      const grp = all.slice(a, b);
+      if (grp[0].tier !== 1 || grp.length === 1) for (const x of grp) places[x.i] = pos + 1;
+      pos += grp.length;
+      a = b;
+    }
+    return places;
+  }
+
+  /** sides by place (undecided ones share the open place), then sets, legs and standing */
   ranking() {
-    const idx = [...Array(this.n).keys()];
-    const w = this.s.winner;
-    const rest = idx.filter((i) => i !== w).sort((a, b) =>
-      (this.s.setsWon[b] - this.s.setsWon[a]) || (this.s.legsWon[b] - this.s.legsWon[a]) || (this.standing(b) - this.standing(a)));
-    return w === null ? rest : [w, ...rest];
+    const s = this.s, pl = s.places || Array(this.n).fill(null), open = openPlace(pl);
+    const eff = (i) => pl[i] ?? open;
+    return [...Array(this.n).keys()].sort((a, b) => (eff(a) - eff(b))
+      || (s.setsWon[b] - s.setsWon[a]) || (s.legsWon[b] - s.legsWon[a]) || (this.standing(b) - this.standing(a)));
+  }
+
+  /** after the match: two or more sides without a place can play on for the next one */
+  canPlayOn() {
+    const s = this.s;
+    return !!s.matchOver && !this.constructor.training && !!s.places && s.places.filter((p) => p === null).length >= 2;
+  }
+
+  /** play on in the last leg: the sides with a place sit out, the others carry on from the next visit */
+  playOn() {
+    if (!this.canPlayOn()) return false;
+    this.pushUndo();
+    const s = this.s;
+    s.playOn = true;
+    s.matchOver = false;
+    s.ranking = null;
+    s.msg = null;
+    delete s.saved;                                  // the host saves the result again when it ends
+    s.done = s.places.map((p) => p !== null);
+    s.out = s.out.map((o, i) => o || s.done[i]);
+    s.legWinner = null;
+    s.byRounds = false;
+    this.endVisit();                                 // the last visit is done: next player
+    return true;
+  }
+
+  /** stop playing on: the places reached so far stand */
+  stopPlayOn() {
+    const s = this.s;
+    if (!s.playOn || s.matchOver) return false;
+    this.pushUndo();
+    s.legWinner = -1;
+    s.visitClosed = true;
+    this.endMatch();
+    return true;
   }
 
   /** "Leg 2/3 · Set 1 · Round 4/20" */

@@ -7,7 +7,8 @@ import { boardSVG } from '../js/dartboard.js';
 import { BOT_LEVELS, botPlayer, aimPoint, throwAt, botDart } from '../js/bots.js';
 import { GAMES } from '../js/games.js';
 import { TRAININGS } from '../js/training.js';
-import { computeLeague, sidesOf, lineup, stakes, monthStats, monthKey, nextFour, expected, START } from '../js/league.js';
+import { computeLeague, resultOf, lineup, stakes, monthStats, monthKey, nextFour, expected, START } from '../js/league.js';
+import { openPlace } from '../js/engine.js';
 
 const P = (...names) => names.map((n, i) => ({ id: 'p' + i, name: n }));
 const results = [];
@@ -530,6 +531,74 @@ export function run() {
   }
 
 
+  // ---------------- places and playing on
+  {
+    // one leg: the winner is 1st, the two still racing are undecided
+    let g = new X01({ start: 101 }, P('A', 'B', 'C'));
+    throwAll(g, 'T20 S1 D20');
+    eq('places: winner only, the rest undecided', [g.s.places, g.canPlayOn()], [[1, null, null], true]);
+    eq('play on: same leg, B is next, A sits out', [g.playOn(), g.s.matchOver, g.cur, g.s.out, g.view().cols[0].place], [true, false, 1, [true, false, false], 1]);
+    throwAll(g, 'T20 S1 D20');
+    eq('play on: B takes place 2, C is 3rd, A stays the winner', [g.s.matchOver, g.s.places, g.s.winner, g.s.finish, g.s.ranking], [true, [1, 2, 3], 0, [0, 1], [0, 1, 2]]);
+    eq('play on: the same leg is not counted twice', g.s.ps.map((p) => [p.legsPlayed, p.legsWon]), [[1, 1], [1, 0], [1, 0]]);
+    eq('play on: nothing left to play for', g.canPlayOn(), false);
+    g.undo();
+    eq('play on: undo goes back into the race', [g.s.matchOver, g.s.finish], [false, [0]]);
+
+    // stopping a play-on keeps the places reached
+    g = new X01({ start: 101 }, P('A', 'B', 'C'));
+    throwAll(g, 'T20 S1 D20');
+    g.playOn();
+    throwAll(g, 'S1 |');
+    eq('stop play on: places so far', [g.stopPlayOn(), g.s.matchOver, g.s.places, g.s.winner], [true, true, [1, null, null], 0]);
+
+    // round limit: everyone threw the same rounds, so every place is decided (ties share)
+    g = new X01({ start: 101, maxRounds: 1 }, P('A', 'B', 'C'));
+    throwAll(g, 'T20 S1 S1 | S20 S20 S1 | S20 S20 S1 |');
+    eq('places at the round limit, tie shared', [g.s.winner, g.s.places, g.canPlayOn()], [0, [1, 2, 2], false]);
+
+    // Gotcha: a finished player can't be sent back to zero
+    g = new Gotcha({ target: 201 }, P('A', 'B', 'C'));
+    throwAll(g, 'T20 T20 T20 | T20 T20 T19 | M M M | S20 S1');
+    eq('gotcha: A wins', [g.s.matchOver, g.s.places], [true, [1, null, null]]);
+    g.playOn();
+    throwAll(g, 'S20 S4');
+    eq('gotcha play on: B reaches 201, A keeps it', [g.s.places, g.g.score[0]], [[1, 2, 3], 201]);
+
+    // Cricket: the 2nd only has to beat those still playing
+    g = new Cricket({ maxRounds: 0 }, P('A', 'B', 'C'));
+    const close = 'T20 T19 T18 | | | T17 T16 T15 | | | Bull Bull Bull';
+    throwAll(g, close.replace(/Bull Bull Bull$/, 'Bull Bull 25'));
+    eq('cricket: A closes all', [g.s.matchOver, g.s.places], [true, [1, null, null]]);
+    g.playOn();
+    throwAll(g, 'T20 T19 T18 | | T17 T16 T15 | | Bull Bull 25');               // A is skipped now
+    eq('cricket play on: B closes all and is 2nd', [g.s.matchOver, g.s.places], [true, [1, 2, 3]]);
+
+    // Nine Lives: knocked-out players are placed from the bottom, the others still racing are not
+    g = new NineLives({ lives: 3, bull: false }, P('A', 'B', 'C', 'D'));
+    let tg = 1;
+    for (let v = 0; v < 7 && !g.s.matchOver; v++) {
+      const a = [];
+      for (let k = 0; k < 3 && tg <= 20; k++) a.push('S' + tg++);
+      throwAll(g, a.join(' '));
+      if (g.s.matchOver) break;
+      throwAll(g, `| S${v + 1} | ${g.s.out[2] ? '' : '|'} S${v + 1} |`);
+    }
+    eq('nine lives: winner 1st, knocked out last, two undecided', [g.s.places, openPlace(g.s.places), g.canPlayOn()], [[1, null, 4, null], 2, true]);
+
+    // longer match: everyone plays every leg, legs won decide; playing on only finishes the last leg
+    g = new X01({ start: 101, legs: 2 }, P('A', 'B', 'C', 'D'));
+    throwAll(g, 'T20 S1 D20 | T20 S1 D20 | T20 S1 D20 | | T20 S1 D20');       // legs: A, B, C, A (each leg starts one later)
+    eq('legs: A 1st, D (0 legs) 4th, B and C (1 leg each) undecided', [g.s.matchOver, g.s.legsWon, g.s.places], [true, [2, 1, 1, 0], [1, null, null, 4]]);
+    g = new X01({ start: 101, legs: 2 }, P('A', 'B', 'C', 'D'));
+    throwAll(g, 'T20 S1 D20 | T20 S1 D20 | | | T20 S1 D20');                   // legs: A, B, A
+    eq('legs: A wins 2–1, B 2nd, C and D undecided', [g.s.legsWon, g.s.places], [[2, 1, 0, 0], [1, 2, null, null]]);
+    eq('legs play on: same leg, A and B sit out, C next', [g.playOn(), g.s.leg, g.s.out, g.cur, g.view().cols[1].place], [true, 3, [true, true, false, false], 2, 2]);
+    throwAll(g, '| T20 S1 D20');
+    eq('legs play on: D through the last leg, 3rd; legs won unchanged', [g.s.matchOver, g.s.places, g.s.legsWon, g.s.winner], [true, [1, 2, 4, 3], [2, 1, 0, 0], 0]);
+    eq('legs play on: no extra leg in the stats', g.s.ps.map((p) => [p.legsPlayed, p.legsWon]), [[3, 2], [3, 1], [3, 0], [3, 0]]);
+  }
+
   // ---------------- league (Elo)
   {
     const ts0 = Date.UTC(2026, 10, 3, 12) / 1000;                     // 3 Nov 2026
@@ -538,12 +607,15 @@ export function run() {
       stats: { [a]: { points: 501, darts: 18, t180: 1, highCo: 81 }, [b]: { points: 400, darts: 18, t180: 0, highCo: 0 } }, ...extra });
     const two = (id, t0, t1, w, ts) => ({ id, ts, league: true, type: 'x01', stype: 'x01',
       players: [...t0, ...t1].map((x) => ({ id: x, name: x })), winner: null, teams: [t0, t1], winners: w === 0 ? t0 : t1, stats: {} });
-    eq('league ignores non-league, partial, bots, 3 sides', [
-      sidesOf({ ...one('x', 'a', 'b', 'a', 1), league: false }), sidesOf({ ...one('x', 'a', 'b', 'a', 1), partial: true }),
-      sidesOf(one('x', 'a', 'bot:club:1', 'a', 1)),
-      sidesOf({ league: true, players: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], winner: 'a' }),
-      sidesOf({ league: true, teams: [['a', 'b'], ['c']], winners: ['c'], players: [] })], [null, null, null, null, null]);
-    eq('league draw is 0.5', sidesOf({ league: true, players: [{ id: 'a' }, { id: 'b' }], winner: null }).s0, 0.5);
+    eq('league ignores non-league, partial, bots, one side', [
+      resultOf({ ...one('x', 'a', 'b', 'a', 1), league: false }), resultOf({ ...one('x', 'a', 'b', 'a', 1), partial: true }),
+      resultOf(one('x', 'a', 'bot:club:1', 'a', 1)),
+      resultOf({ league: true, players: [{ id: 'a' }], winner: 'a' })], [null, null, null, null]);
+    eq('league old record: winner 1st, others undecided', resultOf({ league: true, players: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], winner: 'b' }).places, [null, 1, null]);
+    eq('league uneven teams count', resultOf({ league: true, teams: [['a', 'b'], ['c']], winners: ['c'], players: [] }).places, [null, 1]);
+    eq('league draw: everyone 1st', resultOf({ league: true, players: [{ id: 'a' }, { id: 'b' }], winner: null }).places, [1, 1]);
+    eq('league places from the record', resultOf({ league: true, players: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], winner: 'a', places: { a: 1, c: 2 } }).places, [1, null, 2]);
+    eq('open place', [openPlace([1, null, null]), openPlace([1, null, null, 4]), openPlace([1, 1, null]), openPlace([1, 2, 2, null]), openPlace([null, 2])], [2, 2, 3, 4, 1]);
     let L = computeLeague([one('1', 'a', 'b', 'a', ts0)]);
     eq('league first game: newcomer K 48, ±24', [L.table[0].id, Math.round(L.table[0].rating), Math.round(L.table[1].rating)], ['a', START + 24, START - 24]);
     eq('league provisional until 5 games', L.table[0].provisional, true);
@@ -558,6 +630,21 @@ export function run() {
     eq('league doubles pair stats', L.pairs.find((p) => p.ids.join() === 'a,b'), { ids: ['a', 'b'], games: 1, wins: 1 });
     eq('league season window', computeLeague(six, { start: ts0 + 3, end: ts0 + 5 }).matches.length, 2);
     eq('league expected 400 apart', Math.round(expected(1400, 1000) * 100), 91);
+    // more than two sides: duels by place, divided by the number of opponents (newcomers: K 48)
+    const multi = (id, ids, places, ts) => ({ id, ts, league: true, type: 'killer', stype: 'killer',
+      players: ids.map((x) => ({ id: x, name: x })), winner: ids[0], places, stats: {} });
+    const rt = (L) => Object.fromEntries(L.table.map((p) => [p.id, Math.round(p.rating)]));
+    eq('league 3 players, winner only: +24 / −12 / −12', rt(computeLeague([multi('m', ['a', 'b', 'c'], { a: 1 }, ts0)])), { a: 1024, b: 988, c: 988 });
+    eq('league 3 players played out: +24 / 0 / −24', rt(computeLeague([multi('m', ['a', 'b', 'c'], { a: 1, b: 2, c: 3 }, ts0)])), { a: 1024, b: 1000, c: 976 });
+    eq('league 4 players, 2 undecided between 1st and 4th', rt(computeLeague([multi('m', ['a', 'b', 'c', 'd'], { a: 1, d: 4 }, ts0)])), { a: 1024, b: 1000, c: 1000, d: 976 });
+    L = computeLeague([multi('m', ['a', 'b', 'c'], { a: 1, b: 1, c: 1 }, ts0)]);
+    eq('league 3-way draw: no change, all draws', [rt(L), L.table.map((p) => p.draws)], [{ a: 1000, b: 1000, c: 1000 }, [1, 1, 1]]);
+    L = computeLeague([multi('m', ['a', 'b', 'c'], { a: 1, b: 2, c: 3 }, ts0)]);
+    eq('league 3 players: 2nd is a loss, head to head per pair', [L.table.find((p) => p.id === 'b').losses, L.table.find((p) => p.id === 'b').vs, L.matches[0].result],
+      [1, { a: { games: 1, wins: 0 }, c: { games: 1, wins: 1 } }, ['W', 'L', 'L']]);
+    L = computeLeague([multi('m', ['a', 'b', 'c'], { a: 1 }, ts0)]);
+    eq('league undecided players do not meet', L.table.find((p) => p.id === 'b').vs, { a: { games: 1, wins: 0 } });
+    eq('league zero-sum with more sides', Math.round(L.table.reduce((x, p) => x + p.rating, 0)), 3 * START);
     const R = { a: 1200, b: 1100, c: 1000, d: 900 };
     const lu = lineup(['c', 'a', 'd', 'b'], (id) => R[id]);
     eq('league lineup 1&4 v 2&3, weaker side first, alternate throw order', [lu.sides, lu.order], [[['b', 'c'], ['a', 'd']], ['b', 'a', 'c', 'd']]);

@@ -5,6 +5,15 @@ All notable changes. The section of a version is used as its GitHub release note
 
 Format: `## vX.Y.Z – YYYY-MM-DD`, newest first.
 
+## v1.10.0 – 2026-12-14
+
+League games for three or more.
+
+- **Every game can be a league game** now – X01, Cricket, Killer, Shanghai, Count Up and all the others, with two or more players or teams (people only). Switch on *League game* in the setup.
+- **How a game with more players counts:** as a duel between every two of them by finishing place, divided by the number of opponents, so it weighs as much as a single. 1 v 1 and 2 v 2 count exactly as before.
+- **Play on for place 2:** when the winner is through, the others' places are still open. Play on and the last leg goes on without the players who already have a place until the next one is through – and so on, or stop any time with *End*. In a match over several legs everyone plays every leg; places go by legs won, and playing on only settles players level on legs. Places that were not played out don't count against each other: the winner just beats everyone.
+- Places decided by the round limit or by being knocked out (Killer, Nine Lives) count as they are; equal scores share a place.
+
 ## v1.9.0 – 2026-12-07
 
 Start over with a clean box.

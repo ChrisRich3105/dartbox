@@ -11,6 +11,7 @@ import { celebrate, tween } from './fx.js';
 import { boardSVG } from './dartboard.js';
 import { lineChart, PLAYER_COLORS } from './charts.js';
 import { BOT_LEVELS, botPlayer, botDart } from './bots.js';
+import { openPlace } from './engine.js';
 import { computeLeague, lineup, stakes, monthStats, leagueMonths, nextFour, LEAGUE_TYPES, START, NEW_GAMES } from './league.js';
 
 const ALL = [...GAMES, ...TRAININGS];
@@ -133,7 +134,7 @@ function scheduleBot() {
 }
 
 // ------------------------------------------------------------------ events -> sounds, effects, caller
-const PRIORITY = ['match', 'leg', 'checkout', '180', 'shanghai', 'whitehorse', 'killer', 'gotcha', 'out',
+const PRIORITY = ['match', 'place', 'leg', 'checkout', '180', 'shanghai', 'whitehorse', 'killer', 'gotcha', 'out',
   'bust', 'halved', 'fail', 'marks', 'score', 'hit'];
 
 /** Returns true if a big on-screen effect was shown (then the plain toast is skipped). */
@@ -149,6 +150,10 @@ function handleEvents(evts) {
         play('match');
         shown = celebrate(G.training ? t('Session complete') : t(game.teamMode ? '{name} win!' : '{name} wins!', { name: nm(top.i) }), 'win', { confetti: !G.training, sub: tr(G.title), ms: 2800 });
         call(callerParts('match', nm(top.i), x01, !!G.training));
+        break;
+      case 'place':
+        play('leg');
+        shown = celebrate(t('{name} – place {n}', { name: nm(top.i), n: top.place }), 'win', { ms: 2400 });
         break;
       case 'leg':
         play('leg');
@@ -195,6 +200,8 @@ async function saveHistory(partial) {
     players: people,
     winner: won && !game.teamMode ? s.players[s.winner].id : null,
     ranking: (s.ranking || []).flatMap(ids),
+    // finishing place per person (team mates share their team's); players still undecided are left out
+    ...(s.places ? { places: Object.fromEntries(s.places.flatMap((pl, i) => (pl === null ? [] : ids(i).map((pid) => [pid, pl])))) } : {}),
     stats: Object.fromEntries(people.map((p, k) => [p.id, game.summary(k)])),
     hist: Object.fromEntries(people.map((p, k) => [p.id, (s.hist && s.hist[k]) || {}])),
     pos: Object.fromEntries(people.map((p, k) => [p.id, (s.pos && s.pos[k]) || []])),
@@ -540,8 +547,8 @@ async function renderSetup(id) {
     const count = chosen.length;
     const teams = G.teams ? +cfg.teams || 0 : 0;
     const okCount = count >= Math.max(G.minPlayers, teams) && count <= G.maxPlayers;
-    // league: X01 / Cricket, people only, 1 v 1 or 2 v 2
-    const lgOk = LEAGUE_TYPES.includes(G.id) && chosen.every((pid) => known.has(pid)) && ((count === 2 && teams < 3) || (count === 4 && teams === 2));
+    // league: any match game, people only, at least two sides
+    const lgOk = !G.training && count >= 2 && chosen.every((pid) => known.has(pid));
     const teamTag = (k) => (teams >= 2 ? `<span class="chip team t${k % teams}">${t('Team {n}', { n: (k % teams) + 1 })}</span>` : '');
     $app.innerHTML = `
       <h1>${esc(tr(G.title))} ${G.training ? `<span class="chip">${t('Training')}</span>` : ''}</h1>
@@ -619,7 +626,7 @@ async function renderSetup(id) {
 function scoreboardHTML(v, visit, opts = {}) {
   const cols = v.cols.map((c) => `<div class="pcol ${c.active ? 'active' : ''} ${c.out ? 'out' : ''} ${c.winner ? 'winner' : ''}">
       ${c.legs || c.sets ? `<div class="legs">${c.sets ? `S ${c.sets} · ` : ''}L ${c.legs}</div>` : ''}
-      <div class="nm">${esc(c.name)}</div>${c.up ? `<div class="up">🎯 ${esc(c.up)}</div>` : ''}<div class="big">${esc(c.big)}</div>
+      <div class="nm">${esc(c.name)}</div>${c.place ? `<div class="sub tag">${t('Place {n}', { n: c.place })}</div>` : ''}${c.up ? `<div class="up">🎯 ${esc(c.up)}</div>` : ''}<div class="big">${esc(c.big)}</div>
       ${c.sub.filter(Boolean).map((x) => `<div class="sub ${x === 'KILLER' ? 'tag' : ''}">${esc(tr(x))}</div>`).join('')}</div>`).join('');
   let grid = '';
   if (v.grid) {
@@ -759,6 +766,11 @@ addEventListener('resize', () => { if (page === 'game' && game) renderBoardPanel
 
 async function endGame() {
   const G = game.constructor;
+  if (game.s.playOn) {                  // playing on: stop, the places reached so far are saved
+    if (!confirm(t('Stop playing on? The places decided so far are saved.'))) return;
+    act(() => game.stopPlayOn(), { silent: true });
+    return;
+  }
   const thrown = game.s.ps.some((p) => p.darts > 0 || p.attempts > 0);
   if (G.training && thrown) {
     if (!confirm(t('End the training session? The darts thrown so far are saved to your statistics.'))) return;
@@ -772,6 +784,9 @@ async function endGame() {
 function renderResults() {
   const G = game.constructor, s = game.s, v = game.view();
   const order = s.ranking || [...Array(game.n).keys()];
+  const pl = s.places || [], open = pl.filter((p) => p === null).length;
+  const placeTxt = (i, k) => (G.training && game.n === 1 ? '' : !s.places ? k + 1 : pl[i] ?? '–');
+  const nextPlace = openPlace(pl);
   $app.innerHTML = `
     <div class="card" style="max-width:760px;margin:0 auto">
       <h1>${G.training ? '🏆 ' + esc(t('Session complete')) : s.winner === null ? esc(t('Draw')) : '🏆 ' + esc(t(game.teamMode ? '{name} win!' : '{name} wins!', { name: game.name(s.winner) }))}</h1>
@@ -779,15 +794,17 @@ function renderResults() {
       <ul class="rank">${order.map((i, k) => {
         const c = v.cols[i];
         const lines = game.teamMode ? s.players[i].members.map((m) => `${game.people[m].name}: ${resultLine(m)}`) : [resultLine(i)];
-        return `<li><span class="pos">${G.training && game.n === 1 ? '' : k + 1}</span><span class="grow"><b>${esc(c.name)}</b><br>
+        return `<li><span class="pos">${placeTxt(i, k)}</span><span class="grow"><b>${esc(c.name)}</b><br>
           ${lines.map((l) => `<span class="mut">${esc(l)}</span>`).join('<br>')}</span><b style="font-size:24px">${esc(c.big)}</b></li>`;
       }).join('')}</ul>
       <div class="row" style="margin-top:14px">
+        ${game.canPlayOn() ? `<button id="playon" class="primary">${t('Play on for place {n}', { n: nextPlace })}</button>` : ''}
         <button id="rematch" class="primary">${G.training ? t('Again') : t('Rematch')}</button>
         <a href="#/setup/${G.id}"><button>${t('Change settings')}</button></a>
         <button id="undoLast" class="ghost">${t('↶ Undo last dart')}</button>
         <button id="home" class="ghost">${t('Done')}</button>
       </div>
+      ${open >= 2 ? `<p class="mut">${t('Places marked – are not played out. Play on to decide them, or leave them open: in the league only the decided places count.')}</p>` : ''}
       <p class="mut">${t('Results are saved to the statistics.')}</p>
     </div>
     ${game.cfg.league ? `<div id="leaguebox" class="card lg-box">${leagueBox.id === lastHistoryId && lastHistoryId ? leagueBox.html : ''}</div>` : ''}
@@ -802,6 +819,8 @@ function renderResults() {
     renderGame();
   };
   document.getElementById('undoLast').onclick = undoAction;
+  const po = document.getElementById('playon');
+  if (po) po.onclick = () => act(() => game.playOn(), { silent: true });
   if (game.cfg.league) fillLeagueBox();
   document.getElementById('home').onclick = async () => { game = null; await api.send('DELETE', 'active'); location.hash = '#/'; };
 }
@@ -1117,8 +1136,9 @@ async function renderLeague(sid) {
     ${si === cur ? matchCard() : `<div class="card"><p class="mut" style="margin:0">${t('A finished season. The current table and the line-up are in {s}.', { s: esc(seasonName(seasons[cur], cur)) })}</p></div>`}
     <div class="card"><div class="row spread"><h3>${t('Table')} · ${esc(seasonName(season, si))}</h3><span class="mut">${esc(span(season))}</span></div>
       ${L.table.length ? `<table class="lg-table"><tr><th class="num">#</th><th>${t('Player')}</th><th class="num">${t('Rating')}</th><th class="num">${t('Games')}</th><th class="num">${t('W–L')}</th><th class="num opt">${t('Win %')}</th><th class="opt">${t('Form')}</th><th class="num opt">⌀</th></tr>${tableRows}</table>
-        <p class="mut"><small>${t('Elo rating, everyone starts at {s}. Doubles use the team average; both partners win or lose the same. New players count as provisional for their first {n} games and are listed below the others.', { s: START, n: NEW_GAMES })}</small></p>`
-        : `<p class="mut">${t('No league games yet. Choose who is at the board above, or switch on "League game" when setting up X01 or Cricket for 2 or 4 players.')}</p>`}
+        <p class="mut"><small>${t('Elo rating, everyone starts at {s}. Doubles use the team average; both partners win or lose the same. New players count as provisional for their first {n} games and are listed below the others.', { s: START, n: NEW_GAMES })}
+          ${t('With more than two players or teams, a game counts as a duel between every two of them by finishing place, divided by the number of opponents. Places that were not played out do not count against each other. Only 1st place counts as a win.')}</small></p>`
+        : `<p class="mut">${t('No league games yet. Choose who is at the board above, or switch on "League game" when setting up a game for two or more people.')}</p>`}
     </div>
     ${chart ? `<div class="card">${chart}</div>` : ''}
     ${monthCard()}
@@ -1128,8 +1148,13 @@ async function renderLeague(sid) {
     </div>` : ''}
     ${recent.length ? `<div class="card"><h3>${t('Recent league games')}</h3><table class="lg-table">${recent.map((m) => {
       const sideTxt = (k) => m.sides[k].map((id) => `${esc(nameOf(id))} ${deltaSpan(m.delta[id])}`).join(' & ');
-      const won = (k) => (k === 0 ? m.s0 === 1 : m.s0 === 0);
-      return `<tr><td class="mut">${fmtDate(m.ts)}</td><td>${esc(tr(m.title || ''))}</td><td class="${won(0) ? 'lead' : ''}">${sideTxt(0)}</td><td class="mut">vs</td><td class="${won(1) ? 'lead' : ''}">${sideTxt(1)}</td></tr>`;
+      const won = (k) => m.result[k] === 'W';
+      const head = `<td class="mut">${fmtDate(m.ts)}</td><td>${esc(tr(m.title || ''))}</td>`;
+      if (m.sides.length === 2) return `<tr>${head}<td class="${won(0) ? 'lead' : ''}">${sideTxt(0)}</td><td class="mut">vs</td><td class="${won(1) ? 'lead' : ''}">${sideTxt(1)}</td></tr>`;
+      // more sides: in finishing order, undecided ones share the open place (shown as –)
+      const open = openPlace(m.places), eff = (k) => m.places[k] ?? open;
+      const ks = m.sides.map((_, k) => k).sort((a, b) => eff(a) - eff(b));
+      return `<tr>${head}<td colspan="3">${ks.map((k) => `<span class="${won(k) ? 'lead' : ''}"><span class="mut">${m.places[k] ?? '–'}.</span> ${sideTxt(k)}</span>`).join(' · ')}</td></tr>`;
     }).join('')}</table></div>` : ''}
     <div class="card"><h3>${t('Seasons')}</h3>
       <table class="lg-table">${seasons.map((se, k) => { const c = champion(results[k]); return `<tr><td><a href="#/league/${se.id}">${esc(seasonName(se, k))}</a></td><td class="mut">${esc(span(se, k))}</td>

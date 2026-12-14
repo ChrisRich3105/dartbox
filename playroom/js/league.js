@@ -1,33 +1,84 @@
 // Office league: an Elo table computed from the history.
 //
 // A game counts for the league when it was started as a league game (record.league), finished
-// normally, was played by people only (no computer opponents) and had exactly two equal sides:
-// 1 v 1 or 2 v 2. Nothing is stored besides the history and the season list, so deleting a
-// record from the statistics simply recomputes the table.
+// normally, was played by people only (no computer opponents) and had at least two sides – any
+// game, any number of players or teams. Nothing is stored besides the history and the season
+// list, so deleting a record from the statistics simply recomputes the table.
 //
 // Elo: expected score E = 1 / (1 + 10^((Rb - Ra) / 400)). A side's rating is the average of its
-// members; every member gets K * (S - E), with S = 1 win, 0.5 draw, 0 loss. New players move
-// faster (K_NEW for their first NEW_GAMES games) and are marked provisional until then.
+// members. A game is scored as head-to-head results between every two sides, by finishing place
+// (record.places, see engine.js): the better place scores S = 1, the same place 0.5 (a draw),
+// a decided place beats an undecided one, and two undecided sides do not play each other.
+// Every member gets K * Σ(S - E) / (sides - 1), so a game of any size weighs like a 1 v 1 –
+// and with two sides it is the plain Elo formula. New players move faster (K_NEW for their first
+// NEW_GAMES games) and are marked provisional until then.
+import { openPlace } from './engine.js';
 
 export const START = 1000;
 export const K = 32;
 export const K_NEW = 48;
 export const NEW_GAMES = 5;
+/** the games the league page sets up for the suggested 1 v 1 / 2 v 2 line-up (any match game can be a league game) */
 export const LEAGUE_TYPES = ['x01', 'cricket'];
 
 export const expected = (ra, rb) => 1 / (1 + 10 ** ((rb - ra) / 400));
 const avg = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const isBot = (id) => String(id).startsWith('bot:');
 
-/** the two sides of a record ([[ids], [ids]]) and the score of side 0 (1, 0.5, 0), or null */
-export function sidesOf(r) {
+/**
+ * The sides of a league record ([[ids], …]) and their places ([place or null, …], null =
+ * undecided), or null when it does not count. Records saved before places existed only know
+ * the winner: the winner is 1st, the others undecided; no winner = a draw between everyone.
+ */
+export function resultOf(r) {
   if (!r || !r.league || r.partial || r.training) return null;
   const sides = r.teams || (r.players || []).map((p) => [p.id]);
-  if (sides.length !== 2 || sides[0].length !== sides[1].length || sides[0].length > 2 || !sides[0].length) return null;
-  if (sides.flat().some(isBot) || new Set(sides.flat()).size !== sides.flat().length) return null;
+  const all = sides.flat();
+  if (sides.length < 2 || sides.some((ids) => !ids.length) || all.some(isBot) || new Set(all).size !== all.length) return null;
+  if (r.places) {
+    const places = sides.map((ids) => r.places[ids[0]] ?? null);
+    return places.some((p) => p !== null) ? { sides, places } : null;
+  }
   const winners = r.teams ? r.winners || [] : r.winner ? [r.winner] : [];
-  const s0 = !winners.length ? 0.5 : sides[0].includes(winners[0]) ? 1 : sides[1].includes(winners[0]) ? 0 : null;
-  return s0 === null ? null : { sides, s0 };
+  if (!winners.length) return { sides, places: sides.map(() => 1) };
+  const w = sides.findIndex((ids) => ids.includes(winners[0]));
+  return w < 0 ? null : { sides, places: sides.map((_, k) => (k === w ? 1 : null)) };
+}
+
+/** score of side a against side b (1, 0.5, 0), or null when neither has a place (they did not play it out) */
+export function pairScore(places, a, b) {
+  const pa = places[a], pb = places[b];
+  if (pa === null && pb === null) return null;
+  const open = openPlace(places);
+  const ea = pa ?? open, eb = pb ?? open;
+  return ea < eb ? 1 : ea > eb ? 0 : 0.5;
+}
+
+/** 'W' alone in 1st place, 'D' sharing it, 'L' otherwise */
+export const resultsOf = (places) => {
+  const firsts = places.filter((p) => p === 1).length;
+  return places.map((p) => (p === 1 ? (firsts > 1 ? 'D' : 'W') : 'L'));
+};
+
+/**
+ * Rating change of every player for one game: sides [[ids], …], places as in resultOf,
+ * ratingOf(id) and gamesOf(id). Returns { delta: {id: d}, pairs: [[a, b, score of a]] } or null
+ * when no pair counts.
+ */
+export function gameDeltas(sides, places, ratingOf, gamesOf) {
+  const rating = sides.map((ids) => avg(ids.map(ratingOf)));
+  const sum = sides.map(() => 0), pairs = [];
+  sides.forEach((_, a) => sides.forEach((__, b) => {
+    if (a === b) return;
+    const sc = pairScore(places, a, b);
+    if (sc === null) return;
+    sum[a] += sc - expected(rating[a], rating[b]);
+    pairs.push([a, b, sc]);
+  }));
+  if (!pairs.length) return null;
+  const delta = {};
+  sides.forEach((ids, k) => { for (const id of ids) delta[id] = ((gamesOf(id) < NEW_GAMES ? K_NEW : K) * sum[k]) / (sides.length - 1); });
+  return { delta, pairs };
 }
 
 const inSeason = (r, season) => !season || ((r.ts || 0) >= (season.start || 0) && (!season.end || r.ts < season.end));
@@ -42,7 +93,7 @@ function blank(id, name) {
  * names: { pid: name } for current names (records keep the name of the day as a fallback).
  * Returns { table, matches, pairs }:
  *   table   – players sorted by rating (provisional players after the established ones)
- *   matches – oldest first: { id, ts, type, title, sides, s0, before: {pid: rating}, delta: {pid: d}, p0 }
+ *   matches – oldest first: { id, ts, type, title, sides, places, result: ['W'|'D'|'L' per side], before: {pid: rating}, delta: {pid: d} }
  *   pairs   – doubles partnerships: { ids, games, wins }
  */
 export function computeLeague(history, season = null, names = {}) {
@@ -55,40 +106,34 @@ export function computeLeague(history, season = null, names = {}) {
   const pairs = new Map();
   for (const r of [...history].sort((a, b) => (a.ts || 0) - (b.ts || 0))) {
     if (!inSeason(r, season)) continue;
-    const sd = sidesOf(r);
-    if (!sd) continue;
-    const { sides, s0 } = sd;
-    const rating = sides.map((ids) => avg(ids.map((id) => get(id, r).rating)));
-    const p0 = expected(rating[0], rating[1]);
-    const before = {}, delta = {};
-    sides.forEach((ids, k) => {
-      const score = k === 0 ? s0 : 1 - s0;
-      const e = k === 0 ? p0 : 1 - p0;
-      for (const id of ids) {
-        const p = get(id, r);
-        before[id] = p.rating;
-        delta[id] = (p.games < NEW_GAMES ? K_NEW : K) * (score - e);
+    const res = resultOf(r);
+    if (!res) continue;
+    const { sides, places } = res;
+    const gd = gameDeltas(sides, places, (id) => get(id, r).rating, (id) => get(id, r).games);
+    if (!gd) continue;
+    const { delta } = gd;
+    const result = resultsOf(places);
+    const before = {};
+    for (const id of sides.flat()) before[id] = get(id, r).rating;
+    for (const [a, b, sc] of gd.pairs) {                    // head to head, per counted pair
+      for (const id of sides[a]) for (const o of sides[b]) {
+        const v = get(id, r).vs[o] || (get(id, r).vs[o] = { games: 0, wins: 0 });
+        v.games++; if (sc === 1) v.wins++;
       }
-    });
+    }
     sides.forEach((ids, k) => {
-      const score = k === 0 ? s0 : 1 - s0;
-      const opp = sides[1 - k];
+      const res = result[k];
       for (const id of ids) {
         const p = get(id, r);
         p.rating += delta[id];
         p.peak = Math.max(p.peak, p.rating);
         p.games++;
         p.last = r.ts;
-        if (ids.length === 2) p.doubles++; else p.singles++;
-        const res = score === 1 ? 'W' : score === 0 ? 'L' : 'D';
+        if (ids.length > 1) p.doubles++; else p.singles++;
         if (res === 'W') p.wins++; else if (res === 'L') p.losses++; else p.draws++;
         p.form = [...p.form, res].slice(-5);
         p.streak = res === 'D' ? 0 : res === 'W' ? Math.max(0, p.streak) + 1 : Math.min(0, p.streak) - 1;
         p.trend.push({ ts: r.ts, rating: p.rating });
-        for (const o of opp) {
-          const v = p.vs[o] || (p.vs[o] = { games: 0, wins: 0 });
-          v.games++; if (res === 'W') v.wins++;
-        }
         const st = (r.stats || {})[id] || {};
         if (r.stype === 'x01' || r.type === 'x01') {
           p.points += +st.points || 0; p.darts += +st.darts || 0;
@@ -98,11 +143,11 @@ export function computeLeague(history, season = null, names = {}) {
       if (ids.length === 2) {
         const key = [...ids].sort().join('|');
         const pr = pairs.get(key) || { ids: [...ids].sort(), games: 0, wins: 0 };
-        pr.games++; if (score === 1) pr.wins++;
+        pr.games++; if (res === 'W') pr.wins++;
         pairs.set(key, pr);
       }
     });
-    matches.push({ id: r.id, ts: r.ts, type: r.type, title: r.title, sides, s0, before, delta, p0 });
+    matches.push({ id: r.id, ts: r.ts, type: r.type, title: r.title, sides, places, result, before, delta });
   }
   const table = [...ps.values()].map((p) => ({ ...p, provisional: p.games < NEW_GAMES,
     avg: p.darts ? Math.round((p.points / p.darts) * 300) / 100 : null }));
@@ -130,17 +175,17 @@ export function monthStats(results, month, byId = {}, names = {}) {
   for (const m of matches) {
     const r = byId[m.id];
     m.sides.forEach((ids, k) => {
-      const score = k === 0 ? m.s0 : 1 - m.s0;
+      const won = m.result[k] === 'W';
       for (const id of ids) {
         const p = one(id, r);
-        p.delta += m.delta[id]; p.games++; if (score === 1) p.wins++;
+        p.delta += m.delta[id]; p.games++; if (won) p.wins++;
         const st = (r && r.stats && r.stats[id]) || {};
         if (m.type === 'x01') { p.points += +st.points || 0; p.darts += +st.darts || 0; p.t180 += +st.t180 || 0; p.highCo = Math.max(p.highCo, +st.highCo || 0); }
       }
       if (ids.length === 2) {
         const key = [...ids].sort().join('|');
         const pr = pairs.get(key) || { ids: [...ids].sort(), games: 0, wins: 0 };
-        pr.games++; if (score === 1) pr.wins++;
+        pr.games++; if (won) pr.wins++;
         pairs.set(key, pr);
       }
     });

@@ -191,7 +191,9 @@ export class Cricket extends Game {
   onVisitStart() { this.g.visitMarks = 0; }
 
   closed(i, t) { return this.g.marks[i][t] >= 3; }
-  dead(t) { return this.s.players.every((_, j) => this.closed(j, t)); }
+  /** the other sides still in the leg (a side with a place sits out a play-on) */
+  rivals(i) { return this.s.players.map((_, j) => j).filter((j) => j !== i && !this.s.out[j]); }
+  dead(t) { return this.s.players.every((_, j) => this.s.out[j] || this.closed(j, t)); }
   allClosed(i) { return this.g.targets.every((t) => this.closed(i, t)); }
   totalMarks(i) { return this.g.targets.reduce((a, t) => a + this.g.marks[i][t], 0); }
 
@@ -202,7 +204,7 @@ export class Cricket extends Game {
     const now = old + d.m;
     g.marks[i][t] = Math.min(3, now);
     const extra = now > 3 ? now - Math.max(3, old) : 0;
-    const open = this.s.players.map((_, j) => j).filter((j) => j !== i && !this.closed(j, t));
+    const open = this.rivals(i).filter((j) => !this.closed(j, t));
     let counted = Math.min(d.m, Math.max(0, 3 - old));
     if (extra && open.length && this.cfg.variant !== 'noscore') {
       counted += extra;
@@ -214,7 +216,7 @@ export class Cricket extends Game {
     this.ps(i).marks += counted;
     if (counted) this.emit('hit', { i });
     if (this.allClosed(i)) {
-      const others = this.s.players.map((_, j) => j).filter((j) => j !== i);
+      const others = this.rivals(i);
       const v = this.cfg.variant;
       const ok = v === 'noscore' || !others.length
         || (v === 'standard' && others.every((j) => g.score[i] >= g.score[j]))
@@ -237,7 +239,7 @@ export class Cricket extends Game {
   targets() {
     const g = this.g, i = this.cur;
     if (this.s.legWinner !== null) return [];
-    const others = this.s.players.map((_, j) => j).filter((j) => j !== i);
+    const others = this.rivals(i);
     return g.targets.filter((t) => !this.dead(t) && (!this.closed(i, t)
       || (this.cfg.variant !== 'noscore' && others.some((j) => !this.closed(j, t)))))
       .map((t) => ({ n: t, m: 0 }));
@@ -675,7 +677,7 @@ export class Gotcha extends Game {
     g.score[i] = ns;
     if (ns > 0 && score(d) > 0) {
       g.score.forEach((v, j) => {
-        if (j !== i && v === ns) { g.score[j] = 0; this.s.ps[i].gotchas++; this.msg(`Gotcha! ${this.name(j)} back to 0`, 'great'); this.emit('gotcha', { i, victim: j }); }
+        if (j !== i && !this.s.out[j] && v === ns) { g.score[j] = 0; this.s.ps[i].gotchas++; this.msg(`Gotcha! ${this.name(j)} back to 0`, 'great'); this.emit('gotcha', { i, victim: j }); }
       });
     }
     if (ns === t) this.winLeg(i);
@@ -886,7 +888,7 @@ export class NineLives extends AroundTheClock {
     const g = this.g;
     return {
       info: `${this.cfg.lives} lives · ${this.infoLine()}`, hint: this.hint(),
-      cols: this.s.players.map((_, i) => this.col(i, this.s.out[i] ? '✗' : this.targetLabel(this.target(i)),
+      cols: this.s.players.map((_, i) => this.col(i, g.outOrder.includes(i) ? '✗' : this.targetLabel(this.target(i)),
         ['❤'.repeat(Math.max(0, g.lives[i])) || '—', `${g.pos[i]}/${g.seq.length} done`])),
     };
   }
