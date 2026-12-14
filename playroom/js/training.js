@@ -454,8 +454,8 @@ export class JdcChallenge extends Game {
 
 // ======================================================================= Skill check
 // The trainer's standardized test: always the same, so checks stay comparable over time.
-const SC_DOUBLES = [20, 16, 10, 8, 12, 18, 4, 25];
-const SC_FINISHES = [40, 32, 36, 50, 24, 16];
+export const SC_DOUBLES = [20, 16, 10, 8, 12, 18, 4, 25];
+export const SC_FINISHES = [40, 32, 36, 50, 24, 16];
 
 export class SkillCheck extends Game {
   static id = 'skillcheck';
@@ -498,8 +498,8 @@ export class SkillCheck extends Game {
   targets() { return this.s.legWinner !== null ? [] : this.part() === 1 ? [{ n: 20, m: 3 }] : [{ n: this.double(), m: 2 }]; }
   hint() {
     if (this.s.legWinner !== null) return '';
-    if (this.part() === 1) return 'Target: T20';
-    if (this.part() === 2) return `Target: ${dlabel(this.double())}`;
+    if (this.part() === 1) return 'Aim at T20';
+    if (this.part() === 2) return `Aim at ${dlabel(this.double())}`;
     return `Check out ${SC_FINISHES[this.s.round - 19]}: ${dlabel(this.double())}`;
   }
   view() {

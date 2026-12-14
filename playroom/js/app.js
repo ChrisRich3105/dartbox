@@ -1,6 +1,6 @@
 // Dartbox Playroom – UI, game hosting, Autodarts board input, phone remote.
 import { GAMES } from './games.js';
-import { TRAININGS } from './training.js';
+import { TRAININGS, SC_DOUBLES, SC_FINISHES } from './training.js';
 import { label, score, boardPos } from './darts.js';
 import { playerStats } from './stats.js';
 import { getSettings, setSetting, resetSettings, DESCRIPTIONS, onSettings } from './settings.js';
@@ -73,6 +73,7 @@ function restoreGame(data) {
 }
 
 function hostGame(g) {
+  briefSeen = new Set(); closeBriefing();
   game = g; sel = null; mod = 1; lastMsgT = Date.now(); lastHistoryId = null;
   board.seen = null; board.key = null; remoteIn.since = null;
   saveActive();
@@ -214,6 +215,7 @@ async function saveHistory(partial) {
 }
 
 function inputDart(d) {
+  closeBriefing();
   if (sel !== null) { const i = sel; sel = null; act(() => game.correct(i, d), { silent: true }); }
   else if (botTurn()) toast(t('{name} is throwing', { name: game.throwerName() }));
   else act(() => game.dart(d));
@@ -712,7 +714,7 @@ async function renderGame() {
     lastGameHTML = '';
     $app.innerHTML = `<div id="gamepage">
       <div class="gamehead"><span class="title" id="gtitle"></span><span class="info" id="ginfo"></span>
-        <button id="endgame" class="ghost">${t('End')}</button></div>
+        <button id="briefbtn" class="ghost" hidden aria-label="${t('What to do')}">?</button><button id="endgame" class="ghost">${t('End')}</button></div>
       <div class="gamegrid" id="ggrid"><div class="gmain"><div id="sb"></div><div class="waiting" id="st"></div>${keypadHTML()}</div>
       <div class="gboard" id="gboard"></div></div></div>`;
     lastBoardHTML = '';
@@ -722,7 +724,11 @@ async function renderGame() {
       else if (x.next) { sel = null; if (!botTurn()) act(() => game.next()); }
     });
     document.getElementById('endgame').onclick = endGame;
+    document.getElementById('briefbtn').onclick = () => { const b = briefingOf(game); if (b) showBriefing(b); };
   }
+  const brief = briefingOf(game);
+  document.getElementById('briefbtn').hidden = !brief;
+  if (brief && !briefSeen.has(brief.key)) { briefSeen.add(brief.key); showBriefing(brief); }
   if (sel !== null && sel >= s.visit.length) sel = null;
   const html = scoreboardHTML(v, s.visit, { sel });
   document.getElementById('gtitle').textContent = tr(G.title);
@@ -1046,6 +1052,66 @@ function startDrill(nd, player) {
   location.hash = '#/game';
   if (page === 'game') renderGame();
 }
+
+// ---- briefing: what a drill is about, shown when it starts (and at each part of the skill check)
+let briefSeen = new Set();
+const dl = (n) => (n === 25 ? 'Bull' : 'D' + n);
+
+/** { key, title, steps: [what to do], counts: what the trainer measures, goal } for a trainer drill / the skill check, or null */
+function briefingOf(g) {
+  if (!g || g.s.matchOver) return null;
+  const G = g.constructor, c = g.cfg;
+  const miss = t('Darts you do not throw count as misses – press Next only when the visit is done.');
+  if (G.id === 'skillcheck') {
+    const part = g.part();
+    if (part === 1) return { key: 'sc1', title: t('Skill check · part 1 of 3: scoring'),
+      steps: [t('10 visits. Aim every dart at the treble 20 – also when T20 is blocked or you would usually switch to T19.')],
+      counts: t('Every point counts as scored (a single 20 = 20, a 5 = 5). The trainer measures how close your darts land to T20 – so the target matters, not just the score.'), note: miss };
+    if (part === 2) return { key: 'sc2', title: t('Skill check · part 2 of 3: doubles'),
+      steps: [t('Three darts at each double, in this order: {list}. The current one is shown on the screen.', { list: SC_DOUBLES.map(dl).join(', ') })],
+      counts: t('A hit on the double counts, anything else is a miss. +40 points per hit. This measures your doubles.'), note: miss };
+    return { key: 'sc3', title: t('Skill check · part 3 of 3: finishes'),
+      steps: [t('Six finishes, one visit each: {list}. Each is one double – check it out with up to three darts.', { list: SC_FINISHES.map((f) => `${f} (${dl(f === 50 ? 25 : f / 2)})`).join(', ') })],
+      counts: t('Hit the double and the visit ends (+60). Every dart at the double counts for your doubles.'), note: miss };
+  }
+  if (!c.trainer) return null;
+  const goal = c.goal ? goalText(c.goal) : '';
+  const common = (steps, counts) => ({ key: 'drill', title: t('Trainer drill: {name}', { name: tr(G.title) }), steps, counts, goal, note: miss });
+  switch (G.id) {
+    case 'target': return common([t('Throw {n} darts, every one aimed at {target}.', { n: c.darts, target: c.target })],
+      t('Points per visit and how often you hit {target}. Every dart feeds your scoring level.', { target: c.target }));
+    case 'x01-training': return common([t('Play {n} leg(s) of {start} on your own, {out}.', { n: c.legs, start: c.start, out: tr(c.outMode === 'straight' ? 'Straight out' : 'Double out').toLowerCase() })],
+      t('Your 3-dart average. The first nine darts of each leg go into your scoring level – aim at T20 there.'));
+    case 'doubles': return common([t('Go through the doubles in the order shown, aiming every dart at the double on the screen. {per}', { per: c.per === 'hit' ? t('Move on once you hit it (at most 9 darts).') : t('{n} darts at each.', { n: c.per }) })],
+      t('Your hit rate. Every dart feeds your doubles level.'));
+    case 'bobs27': return common([t('Start with 27 points. Three darts at each double from D1 to D20, then bull.'), t('Every hit adds the double; no hit at all takes it off.') + (String(c.stop) === 'true' ? ' ' + t('Below zero the drill is over.') : '')],
+      t('Your final score. Every dart feeds your doubles level.'));
+    case 'atc-training': return common([t('Hit the numbers in order ({mode}), from 1 to 20{bull}.', { mode: tr({ any: 'Any (S/D/T)', single: 'Singles only', double: 'Doubles only', treble: 'Trebles only' }[c.hit] || ''), bull: String(c.bull) === 'true' ? t(' and bull') : '' })],
+      t('How many darts you need.'));
+    case 'checkout': return common([t('{n} random finishes between {range}, {limit} darts for each.', { n: c.attempts, range: c.range, limit: c.limit })],
+      t('How many you check out. Finishes do not change your level – they set your benchmark for next time.'));
+    case 'ladder121': return common([t('Check out 121 within {limit} darts. Done: the next one is one higher. Missed: one down.', { limit: c.limit })],
+      t('The highest finish you reach. It sets your benchmark; it does not change your level.'));
+    default: return common([], '');
+  }
+}
+
+function showBriefing(b) {
+  closeBriefing();
+  const el = document.createElement('div');
+  el.id = 'brief';
+  el.innerHTML = `<div class="card" role="dialog" aria-modal="true" aria-labelledby="brieft"><h3 id="brieft">🎯 ${esc(b.title)}</h3>
+    ${b.steps.map((x) => `<p>${esc(x)}</p>`).join('')}
+    ${b.counts ? `<p class="brief-counts"><b>${t('How it counts')}</b><br>${esc(b.counts)}</p>` : ''}
+    ${b.goal ? `<p class="tr-goal">${t('Goal')}: ${esc(b.goal)}</p>` : ''}
+    ${b.note ? `<p class="mut"><small>${esc(b.note)}</small></p>` : ''}
+    <button class="primary" id="briefok">${t("Got it – let's go")}</button></div>`;
+  document.body.appendChild(el);
+  el.onclick = (e) => { if (e.target === el) closeBriefing(); };
+  document.getElementById('briefok').onclick = closeBriefing;
+  document.getElementById('briefok').focus();
+}
+function closeBriefing() { const el = document.getElementById('brief'); if (el) el.remove(); }
 
 async function trainerData(pid) {
   const [hist, all] = await Promise.all([api.get('history?player=' + encodeURIComponent(pid)), api.get('trainer')]);

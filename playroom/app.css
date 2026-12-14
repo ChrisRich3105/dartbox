@@ -306,3 +306,9 @@ input.switch:checked::after { left: 23px; }
 .tr-goalbar { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; }
 .tr-goalbar .lg-prob { margin-top: 0; }
 .tr-goalbar .lg-prob i:last-child { background: var(--panel2); }
+
+/* drill briefing */
+#brief { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, .6); }
+#brief .card { max-width: 560px; width: 100%; box-shadow: 0 20px 80px #000c; }
+#brief .brief-counts { background: var(--panel2); border-radius: 10px; padding: 8px 12px; }
+#brief button { width: 100%; margin-top: 4px; }

@@ -5,6 +5,13 @@ All notable changes. The section of a version is used as its GitHub release note
 
 Format: `## vX.Y.Z – YYYY-MM-DD`, newest first.
 
+## v1.11.1 – 2026-12-14
+
+Clearer trainer drills.
+
+- **Briefing before every drill:** when a trainer drill starts – and at each of the three parts of the skill check – a short card says what to do, what to aim at and how the trainer counts it, with the drill's goal. The **?** next to *End* shows it again.
+- **Skill check, part 1:** the hint now says *Aim at T20*. Do aim at the treble 20 there, even when you would usually switch – the trainer measures how close your darts land to it.
+
 ## v1.11.0 – 2026-12-14
 
 A personal trainer for every player.
