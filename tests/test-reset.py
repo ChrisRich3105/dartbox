@@ -36,6 +36,8 @@ def seed(players=("Anna", "Ben"), games=3, active=True):
             f.write(json.dumps({"id": f"g{k}", "type": "x01"}) + "\n")
     with open(os.path.join(PR, "league.json"), "w") as f:
         json.dump({"seasons": [{"id": "s1"}]}, f)
+    with open(os.path.join(PR, "trainer.json"), "w") as f:
+        json.dump({"anna": {"minutes": 20}}, f)
     if active:
         with open(os.path.join(PR, "active.json"), "w") as f:
             json.dump({"game": "x01"}, f)
@@ -64,7 +66,7 @@ eq("undo restores the state before the last reset", files(), ["players.json"])
 eq("undo: names are the old ones", [p["name"] for p in json.load(open(os.path.join(PR, "players.json")))], ["Anna", "Ben"])
 eq("undo keeps what was there as before-undo", u["saved_current"] is not None and u["saved_current"].endswith(R.UNDO_TAG), True)
 u = R.undo()
-eq("second undo goes one reset further back", (files(), R.summary()["games"]), (["active.json", "history.jsonl", "league.json", "players.json"], 3))
+eq("second undo goes one reset further back", (files(), R.summary()["games"]), (["active.json", "history.jsonl", "league.json", "players.json", "trainer.json"], 3))
 try:
     R.undo()
     eq("nothing left to undo raises", True, False)
@@ -74,7 +76,7 @@ except FileNotFoundError:
 res = R.reset(["traffic"])
 reqs = glob.glob(os.path.join(os.environ["DARTBOX_RUN"], "requests", "*.json"))
 eq("traffic: request for dartbox-netmgr", [json.load(open(p))["action"] for p in reqs], ["traffic_reset"])
-eq("traffic only: playroom untouched, no backup", (len(files()), res["backup"]), (4, None))
+eq("traffic only: playroom untouched, no backup", (len(files()), res["backup"]), (5, None))
 
 res = R.reset(list(R.PARTS))
 eq("everything: playroom empty", files(), [])

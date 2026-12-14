@@ -17,6 +17,9 @@ Serves the playroom web app and a small JSON API:
   POST   /api/league/season  {name}      end the current season now and start a new one (ranking reset)
   PUT    /api/league/season/<id> {name}  rename a season
 
+  GET    /api/trainer                    personal trainer settings {pid: {minutes, focus, goal, started}}
+  PUT    /api/trainer/<pid>  {...}       save one player's trainer settings (the level is computed from the history)
+
   GET    /api/active                     running game (for resume / remote keypad)
   PUT    /api/active         {...}       host saves the running game
   DELETE /api/active                     game finished / abandoned
@@ -218,6 +221,23 @@ PLAYERS = os.path.join(DATA, "players.json")
 HISTORY = os.path.join(DATA, "history.jsonl")
 ACTIVE = os.path.join(DATA, "active.json")
 LEAGUE = os.path.join(DATA, "league.json")
+TRAINER = os.path.join(DATA, "trainer.json")
+TRAINER_LEVELS = ("", "beginner", "casual", "club", "league", "pro", "world")
+
+
+def trainer_prefs(old, data):
+    """validated trainer settings: minutes 10/20/30, focus, goal level; started = first save (unix time)"""
+    out = dict(old or {})
+    if data.get("minutes") in (10, 20, 30):
+        out["minutes"] = data["minutes"]
+    if data.get("focus") in ("auto", "scoring", "doubles", "finishing"):
+        out["focus"] = data["focus"]
+    if data.get("goal") in TRAINER_LEVELS:
+        out["goal"] = data["goal"]
+    if isinstance(data.get("startSigma"), (int, float)) and 1 <= data["startSigma"] <= 300 and "startSigma" not in out:
+        out["startSigma"] = float(data["startSigma"])
+    out.setdefault("started", time.time())
+    return out
 
 LOCK = threading.Lock()
 INPUT = {"seq": 0, "items": []}          # remote keypad queue (in memory)
@@ -489,6 +509,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, read_json(ACTIVE, None))
         if what == "league":
             return self.send(200, league_seasons())
+        if what == "trainer":
+            return self.send(200, read_json(TRAINER, {}) or {})
         if what == "input":
             since = int(q.get("since", "0") or 0)
             with LOCK:
@@ -612,6 +634,12 @@ class Handler(BaseHTTPRequestHandler):
                         p["name"] = name
                 write_json(PLAYERS, players)
             return self.send(200, {"ok": True})
+        if what == "trainer" and len(parts) > 2 and re.fullmatch(r"[0-9a-f]{4,32}", parts[2]):
+            with LOCK:
+                all_prefs = read_json(TRAINER, {}) or {}
+                all_prefs[parts[2]] = trainer_prefs(all_prefs.get(parts[2]), data if isinstance(data, dict) else {})
+                write_json(TRAINER, all_prefs)
+            return self.send(200, all_prefs[parts[2]])
         if what == "league" and len(parts) > 3 and parts[2] == "season":
             with LOCK:
                 lg = league_seasons()

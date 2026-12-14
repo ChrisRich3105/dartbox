@@ -452,4 +452,71 @@ export class JdcChallenge extends Game {
   summary(i) { return { ...this.s.ps[i], score: this.g.score[i] }; }
 }
 
-export const TRAININGS = [X01Training, Bobs27, Doubles, CheckoutPractice, Ladder121, TargetPractice, AtcTraining, JdcChallenge];
+// ======================================================================= Skill check
+// The trainer's standardized test: always the same, so checks stay comparable over time.
+const SC_DOUBLES = [20, 16, 10, 8, 12, 18, 4, 25];
+const SC_FINISHES = [40, 32, 36, 50, 24, 16];
+
+export class SkillCheck extends Game {
+  static id = 'skillcheck';
+  static title = 'Skill check';
+  static desc = 'The trainer\'s level test, always the same: 10 visits at T20, three darts at eight doubles, six one-visit finishes. About 70 darts.';
+  static stype = 'skillcheck';
+  static training = true;
+  static maxPlayers = 4;
+  static settings = [];
+
+  initStats() {
+    return { darts: 0, p1points: 0, p1darts: 0, p1trebles: 0, p2hits: 0, p2darts: 0, p2bullHits: 0, p2bullDarts: 0, p3hits: 0, p3darts: 0 };
+  }
+  initLeg() { this.g.score = fill(this.n, 0); }
+  part() { const r = this.s.round; return r <= 10 ? 1 : r <= 18 ? 2 : 3; }
+  /** the double aimed at (n: 1–20 or 25) in parts 2 and 3 */
+  double() { const r = this.s.round; return r <= 18 ? SC_DOUBLES[r - 11] : SC_FINISHES[r - 19] === 50 ? 25 : SC_FINISHES[r - 19] / 2; }
+
+  onDart(d, i) {
+    const p = this.s.ps[i], g = this.g;
+    p.darts++;
+    if (this.part() === 1) {
+      p.p1darts++; p.p1points += score(d); g.score[i] += score(d);
+      if (d.n === 20 && d.m === 3) { p.p1trebles++; this.emit('hit', { i }); }
+      return;
+    }
+    const t = this.double(), hit = d.n === t && d.m === 2;
+    if (this.part() === 2) {
+      p.p2darts++; if (t === 25) p.p2bullDarts++;
+      if (hit) { p.p2hits++; if (t === 25) p.p2bullHits++; g.score[i] += 40; this.emit('hit', { i }); }
+      return;
+    }
+    p.p3darts++;
+    if (hit) { p.p3hits++; g.score[i] += 60; this.emit('checkout', { i, value: SC_FINISHES[this.s.round - 19] }); this.closeVisit('Checked out!', 'great'); }
+  }
+
+  maxRounds() { return 24; }
+  standing(i) { return this.g.score[i]; }
+  traceValue(i) { return this.g.score[i]; }
+  targets() { return this.s.legWinner !== null ? [] : this.part() === 1 ? [{ n: 20, m: 3 }] : [{ n: this.double(), m: 2 }]; }
+  hint() {
+    if (this.s.legWinner !== null) return '';
+    if (this.part() === 1) return 'Target: T20';
+    if (this.part() === 2) return `Target: ${dlabel(this.double())}`;
+    return `Check out ${SC_FINISHES[this.s.round - 19]}: ${dlabel(this.double())}`;
+  }
+  view() {
+    const part = this.part(), sub = { 1: 'Scoring', 2: 'Doubles', 3: 'Finishes' }[part];
+    return {
+      info: `Part ${part}/3: ${sub} · ${this.infoLine()}`, hint: this.hint(),
+      cols: this.s.players.map((_, i) => {
+        const p = this.s.ps[i];
+        return this.col(i, this.g.score[i], [`⌀ ${p.p1darts ? (p.p1points / p.p1darts * 3).toFixed(1) : '0.0'}`, `Doubles ${p.p2hits + p.p3hits}/${p.p2darts + p.p3darts}`]);
+      }),
+    };
+  }
+  summary(i) {
+    const p = this.s.ps[i];
+    return { ...p, score: this.g.score[i], ppv: p.p1darts ? Math.round((p.p1points / p.p1darts) * 300) / 100 : 0,
+      doublePct: pct(p.p2hits + p.p3hits, p.p2darts + p.p3darts), finishes: p.p3hits };
+  }
+}
+
+export const TRAININGS = [SkillCheck, X01Training, Bobs27, Doubles, CheckoutPractice, Ladder121, TargetPractice, AtcTraining, JdcChallenge];

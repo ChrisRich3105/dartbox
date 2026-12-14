@@ -5,6 +5,17 @@ All notable changes. The section of a version is used as its GitHub release note
 
 Format: `## vX.Y.Z – YYYY-MM-DD`, newest first.
 
+## v1.11.0 – 2026-12-14
+
+A personal trainer for every player.
+
+- **Trainer** in the playroom menu: pick a player and see your level – *Beginner* to *World class* on the same scale as the computer opponents, with the 3-dart average it equals – measured separately for scoring and doubles.
+- **Skill check:** a new ten-minute test that is always the same (10 visits at T20, three darts at eight doubles, six one-visit finishes), so results stay comparable. The trainer asks for one every three weeks.
+- **Objective and stable:** the level uses every dart with a known target from the skill check, the trainings and your X01 games, newer darts counting more. It shows a 95 % range that narrows the more you throw, and *improved* only appears when the change is bigger than normal ups and downs.
+- **One drill at a time:** the trainer picks the next drill for your weaker side, with settings for your level and a goal just above it. After each drill: goal reached or not, and *Next drill*.
+- **Your settings on the box:** minutes per drill, focus and a goal level with a progress bar, per player.
+- The hub's results reset now also clears the trainer's progress.
+
 ## v1.10.0 – 2026-12-14
 
 League games for three or more.

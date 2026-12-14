@@ -286,3 +286,23 @@ input.switch:checked::after { left: 23px; }
   .lg-table .opt { display: none; }
   .lg-match { grid-template-columns: 1fr; } .lg-vs { text-align: center; } .lg-side.t1 { text-align: left; }
 }
+
+/* personal trainer */
+.tr-level { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 4px 0 10px; }
+.tr-level b { font-size: 26px; }
+.tr-scale { position: relative; height: 14px; border-radius: 7px; margin: 4px 0;
+  background: linear-gradient(90deg, #5a2a26, #6b5a1e 35%, #1f5a3c 70%, #1c4f7a); }
+.tr-scale .tick { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(255, 255, 255, .25); }
+.tr-scale .band { position: absolute; top: 2px; bottom: 2px; border-radius: 5px; background: rgba(255, 255, 255, .35); }
+.tr-scale .dot { position: absolute; top: -3px; width: 4px; height: 20px; margin-left: -2px; border-radius: 2px; background: var(--fg); }
+.tr-scalelabels { position: relative; height: 16px; font-size: 11px; color: var(--mut); }
+.tr-scalelabels span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.tr-scalelabels span:first-child { transform: none; left: 0 !important; } .tr-scalelabels span:last-child { transform: none; left: auto !important; right: 0; }
+.tr-barcell { width: 40%; min-width: 120px; }
+.tr-drill { margin-bottom: 6px; }
+.tr-drill b { font-size: 20px; }
+.tr-goal { font-weight: 600; }
+.tr-weak { background: var(--warn); color: #241400; }
+.tr-goalbar { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; }
+.tr-goalbar .lg-prob { margin-top: 0; }
+.tr-goalbar .lg-prob i:last-child { background: var(--panel2); }

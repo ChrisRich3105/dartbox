@@ -23,7 +23,7 @@ from dartbox_common import STATE_DIR, submit_request
 PLAYROOM = os.environ.get("DARTBOX_PLAYROOM_DATA", os.path.join(STATE_DIR, "playroom"))
 BACKUPS = os.path.join(STATE_DIR, "backups")
 PARTS = ("results", "players", "traffic", "backups")
-RESULT_FILES = ("history.jsonl", "league.json", "active.json")
+RESULT_FILES = ("history.jsonl", "league.json", "active.json", "trainer.json")
 PLAYER_FILES = ("players.json",)
 RESET_TAG = "-before-reset.tar.gz"
 UNDO_TAG = "-before-undo.tar.gz"

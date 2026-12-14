@@ -119,6 +119,16 @@ export const STAT_TYPES = {
     ],
     series: { label: 'Score', get: (r) => r.score },
   },
+  skillcheck: {
+    title: 'Skill check',
+    cards: (rs) => [
+      ['Best score', max(rs, 'score')],
+      ['Average score', rs.length ? Math.round(sum(rs, 'score') / rs.length) : '–'],
+      ['Points per visit at T20', ratio(sum(rs, 'p1points'), sum(rs, 'p1darts'), 3, 1)],
+      ['Double hit %', ratio(sum(rs, 'p2hits') + sum(rs, 'p3hits'), sum(rs, 'p2darts') + sum(rs, 'p3darts'), 100, 1)],
+    ],
+    series: { label: 'Score', get: (r) => r.score },
+  },
   countup: {
     title: 'Count Up',
     cards: (rs) => [['Best total', max(rs, 'total')], ['Average per visit', ratio(sum(rs, 'points'), sum(rs, 'darts'), 3, 1)]],

@@ -40,7 +40,7 @@
 | | |
 |---|---|
 | **Hub** – `http://dartbox.local/` | One page for everything: open Autodarts, the board manager or the local playroom, control what the box's screen shows from your phone, WiFi setup, updates. |
-| **Local playroom** – `http://dartbox.local:8081/` | X01, Cricket (both also in teams), Around the Clock, Shanghai, Killer, Halve-It, Count Up, Baseball, Gotcha, Golf, Scram, Nine Lives + training (Bob's 27, doubles, checkouts, target practice, …) with per-player statistics and an Elo league table with fair 2 v 2 line-ups. Works offline. |
+| **Local playroom** – `http://dartbox.local:8081/` | X01, Cricket (both also in teams), Around the Clock, Shanghai, Killer, Halve-It, Count Up, Baseball, Gotcha, Golf, Scram, Nine Lives + training (Bob's 27, doubles, checkouts, target practice, …) with per-player statistics, a personal trainer for every player and an Elo league table. Works offline. |
 | **WiFi setup hotspot** | No known network? The box opens `Dartbox-xxxx`; your phone shows the setup page automatically. |
 | **Kiosk mode** | With a monitor: fullscreen browser, no desktop, a 🎯 button to get back to the hub. |
 | **Reset without keyboard** | Power button 3× = setup mode, 5× = forget all WiFi, or a USB stick. |
@@ -243,6 +243,13 @@ Everything can be switched off in **⚙ Settings** (per device, so the box's scr
 | Dartboard view, on phones, show targets | the board panel (wide screens by default) and the target highlights |
 
 **The caller** – on the box, Dartbox speaks with a natural neural voice ([Piper](https://github.com/rhasspy/piper), runs offline, no cloud): German "Thorsten" (emotional variant – an excited style for 180s, checkouts and wins) and British "Alan" in English. Big moments are louder, a touch faster and get some arena reverb; ton-forty-plus scores sometimes get praise ("Great darts!" / "Klasse Darts!"). Phrases are rendered once in the background and cached, so calls are instant. The natural voices are rendered on the box, so phones and PCs that open the playroom get them too. Each device chooses its voice in ⚙ Settings → Caller (*Automatic* = the box default). More voices to choose from: add their names to `CALLER_VOICES_EXTRA` in `/etc/dartbox/dartbox.conf` (suggestions are listed there, any voice from [piper-voices](https://huggingface.co/rhasspy/piper-voices) works) and re-run the installer; `CALLER_VOICE_DE` / `CALLER_VOICE_EN` set the default.
+
+**Trainer** (*Trainer* in the menu) – a personal trainer for every saved player:
+
+- **Your level, measured:** every dart with a known target counts – the *skill check* (a fixed ten-minute test: 10 visits at T20, three darts at eight doubles, six one-visit finishes), the training modes and X01 games alike. The trainer uses the same dart model as the computer opponents, so your level reads like theirs – *Beginner* to *World class* – plus the 3-dart average it equals. Scoring and doubles are measured separately.
+- **Honest numbers:** the level comes with a 95 % range that narrows the more you throw; newer darts count more (half after 30 days), the skill check twice. Over time the trainer compares your first four weeks with your latest four and only calls it *improved* when the change is bigger than normal ups and downs.
+- **One drill at a time:** the trainer picks the next drill from the training modes, with settings for your level (checkout ranges, darts per double, …) and a goal just above what your level predicts – aimed at your weaker side. After the drill: goal reached or not, and *Next drill*. A new skill check every three weeks.
+- **Settings per player, saved on the box:** minutes per drill (10/20/30), focus (automatic, scoring, doubles, finishing) and a goal level with a progress bar. A results reset in the hub also clears the trainer's progress.
 
 **League** (🏅 *League* in the menu) – an office ladder with Elo ratings, like the ones for table tennis:
 

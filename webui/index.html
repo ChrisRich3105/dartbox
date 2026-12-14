@@ -409,7 +409,7 @@ const DE = {
   'Update and reset backups contain copies of names and results. Delete them for a complete wipe, e.g. before giving the box away – the reset can then not be undone.':
     'Update- und Reset-Backups enthalten Kopien von Namen und Ergebnissen. Für eine komplette Löschung mitlöschen, z. B. bevor du die Box weitergibst – dann lässt sich das Zurücksetzen nicht rückgängig machen.',
   'Type RESET to confirm': 'Zum Bestätigen RESET eingeben',
-  '{n} recorded games and training sessions, league tables': '{n} gespeicherte Spiele und Trainings, Liga-Tabellen', 'a game is running': 'ein Spiel läuft gerade',
+  '{n} recorded games and training sessions, league tables, trainer progress': '{n} gespeicherte Spiele und Trainings, Liga-Tabellen, Trainer-Fortschritt', 'a game is running': 'ein Spiel läuft gerade',
   '{n} players': '{n} Spieler', 'Undo the reset of {d}': 'Zurücksetzen vom {d} rückgängig machen', 'Reset failed': 'Zurücksetzen fehlgeschlagen',
   'Done.': 'Erledigt.', 'Changed your mind? "Undo" puts everything back.': 'Doch nicht? „Rückgängig“ holt alles zurück.',
   'Open playroom pages: reload them.': 'Offene Playroom-Seiten bitte neu laden.',
@@ -903,7 +903,7 @@ const RS_PARTS = ['results', 'players', 'traffic', 'backups'];
 let R = null;
 async function loadReset(){
   try { R = await (await fetch('/api/reset')).json(); } catch(e) { return; }
-  $('rs-results-sub').textContent = t('{n} recorded games and training sessions, league tables', { n: R.games })
+  $('rs-results-sub').textContent = t('{n} recorded games and training sessions, league tables, trainer progress', { n: R.games })
     + (R.running_game ? ' · ' + t('a game is running') : '');
   $('rs-players-sub').textContent = t('{n} players', { n: R.players });
   $('rs-undo').hidden = !R.undo;

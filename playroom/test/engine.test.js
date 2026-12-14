@@ -9,6 +9,9 @@ import { GAMES } from '../js/games.js';
 import { TRAININGS } from '../js/training.js';
 import { computeLeague, resultOf, lineup, stakes, monthStats, monthKey, nextFour, expected, START } from '../js/league.js';
 import { openPlace } from '../js/engine.js';
+import { avgOf, pHit, assess, estimate, weighted, levelOf, improvement, progress, DAY } from '../js/skill.js';
+import { nextDrill, rateDrill, bobsExpected, prefsOf } from '../js/trainer.js';
+import { SkillCheck } from '../js/training.js';
 
 const P = (...names) => names.map((n, i) => ({ id: 'p' + i, name: n }));
 const results = [];
@@ -656,6 +659,82 @@ export function run() {
     eq('league next four: fewest games today', nextFour(['a', 'b', 'c', 'd', 'e'], { a: 2, b: 1 }, {}).sort(), ['c', 'd', 'e', 'b'].sort());
     const ms = monthStats([computeLeague(six)], monthKey(ts0), Object.fromEntries(six.map((r) => [r.id, r])));
     eq('league month: games, climber, 180s, checkout', [ms.games, ms.awards.climber.id, ms.awards.t180.value, ms.awards.checkout.value], [6, 'a', 6, 81]);
+  }
+
+  // ---------------- skill model and trainer
+  {
+    const sig = [4, 7.5, 10, 15, 22, 40, 70, 120];
+    eq('skill: average falls as the spread grows', sig.every((x, k) => !k || avgOf(x) < avgOf(sig[k - 1])), true);
+    eq('skill: double rate falls as the spread grows', sig.every((x, k) => !k || pHit('D', x) < pHit('D', sig[k - 1])), true);
+    eq('skill: model matches the bot levels (±10 %)', BOT_LEVELS.every((l) => Math.abs(avgOf(l.sigma) - l.avg) <= 0.1 * l.avg), true);
+    eq('skill: levels by spread', [levelOf(80).id, levelOf(22).id, levelOf(16).id, levelOf(6).id], ['beginner', 'club', 'league', 'world']);
+
+    // bots with a known spread play real sessions; the estimate has to find that spread again
+    const seeded = (seed) => () => { seed = (seed + 0x6D2B79F5) | 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const session = (G, cfg, level, ts, rand) => {
+      const g = new G(cfg, [{ id: 'p0', name: 'A' }]);
+      for (let k = 0; k < 5000 && !g.s.matchOver; k++) {
+        if (g.s.visitClosed || g.s.legWinner !== null) g.next(); else g.dart(botDart(g, level, rand));
+      }
+      return { id: G.id + ts, ts, type: G.id, stype: G.stype, training: true, cfg: g.cfg, players: [{ id: 'p0', name: 'A' }], stats: { p0: g.summary(0) } };
+    };
+    const now = Date.UTC(2026, 11, 1) / 1000;
+    const plan = (level, days, rand, t0 = now) => {
+      const h = [];
+      for (let d = 0; d < days; d++) {
+        const ts = t0 - (days - d) * DAY;
+        h.push(session(d % 3 === 0 ? SkillCheck : d % 3 === 1 ? Bobs27 : X01Training, d % 3 === 1 ? { stop: false } : d % 3 === 2 ? { legs: 1 } : {}, level, ts, rand));
+      }
+      return h;
+    };
+    // a 95 % interval misses the truth now and then by design: check how often it holds over many runs
+    for (const [level, s0] of [['league', 15], ['casual', 40]]) {
+      let inside = 0, total = 0, right = 0;
+      for (let seed = 1; seed <= 12; seed++) {
+        const A = assess(plan(level, 9, seeded(seed * 101 + s0)), 'p0', now);
+        for (const e of [A.scoring, A.doubles]) { total++; if (e.lo <= s0 && s0 <= e.hi) inside++; }
+        if (A.overall.level === level) right++;
+      }
+      eq(`skill: ${level} bot (σ ${s0}) – intervals hold the true spread in ≥ 85 % of runs, level right in ≥ 10 of 12`,
+        [inside / total >= 0.85, right >= 10], [true, true]);
+    }
+    const width = (h) => { const e = estimate(weighted(h, 'p0', now)); return Math.log(e.hi / e.lo); };
+    const many = plan('club', 15, seeded(7));
+    eq('skill: more sessions, narrower interval', width(many) < width(many.slice(-3)), true);
+    const mixed = [...plan('casual', 6, seeded(3), now - 90 * DAY), ...plan('league', 6, seeded(4))];
+    eq('skill: recent sessions weigh more', assess(mixed, 'p0', now).overall.sigma < 22, true);
+    eq('skill: improvement needs time', improvement(mixed.slice(-3), 'p0', now).verdict, 'early');
+    const better = [...plan('casual', 9, seeded(5), now - 60 * DAY), ...plan('pro', 9, seeded(6))];
+    eq('skill: a real improvement is detected', improvement(better, 'p0', now).verdict, 'better');
+    eq('skill: progress points over time', progress(better, 'p0', now).length >= 3, true);
+
+    // trainer
+    const P0 = prefsOf({}, 'p0');
+    eq('trainer: first drill is the skill check', nextDrill(assess([], 'p0', now), P0, [], 'p0', now).type, 'skillcheck');
+    const base = plan('club', 6, seeded(9), now - 30 * DAY);
+    eq('trainer: stale skill check is repeated', nextDrill(assess(base, 'p0', now), P0, base, 'p0', now).type, 'skillcheck');
+    const fresh = plan('club', 6, seeded(9));
+    const rec = (stype, type, st, ts, cfg = {}) => ({ id: type + ts, ts, stype, type, training: true, cfg, players: [{ id: 'p0' }], stats: { p0: st } });
+    // good scoring, weak doubles -> doubles
+    const lop = [...fresh,
+      rec('target', 'target', { target: 'T20', points: Math.round(3 * 20 * 90 / 3 * 0 + 90 * 20), darts: 90 }, now - 2 * DAY),
+      rec('doubles', 'doubles', { per: { 20: [2, 90] } }, now - DAY)];
+    let nd = nextDrill(assess(lop, 'p0', now), P0, lop, 'p0', now);
+    eq('trainer: weaker doubles get the drill', [nd.area === 'doubles' || nd.area === 'finishing', !!nd.cfg.trainer, nd.reason[0].includes('doubles')], [true, true, true]);
+    eq('trainer: focus setting wins', nextDrill(assess(lop, 'p0', now), { ...P0, focus: 'scoring' }, lop, 'p0', now).area, 'scoring');
+    const twice = [...lop, rec('doubles', 'doubles', { per: {} }, now - 100, { trainer: true, drill: nd.id }), rec('doubles', 'doubles', { per: {} }, now - 50, { trainer: true, drill: nd.id })];
+    eq('trainer: never the same drill three times in a row', nextDrill(assess(twice, 'p0', now), { ...P0, focus: nd.area }, twice, 'p0', now).id !== nd.id, true);
+    const t10 = nextDrill(assess(lop, 'p0', now), { ...P0, focus: 'scoring', minutes: 10 }, lop, 'p0', now);
+    const t30 = nextDrill(assess(lop, 'p0', now), { ...P0, focus: 'scoring', minutes: 30 }, lop, 'p0', now);
+    eq('trainer: drill size follows the minutes', t10.id === 't20' && t30.id === 't20' ? t10.cfg.darts < t30.cfg.darts : true, true);
+    eq('trainer: goal rated', [rateDrill(rec('target', 'target', { ppv: 60 }, now), 'p0', { metric: 'ppv', value: 50, better: 'up' }).met,
+      rateDrill(rec('atc', 'atc-training', { finished: true, finishDarts: 80 }, now), 'p0', { metric: 'finishDarts', value: 60, better: 'down' }).met], [true, false]);
+    eq('trainer: Bob\'s 27 expectation rises with the double rate', bobsExpected(0.4, 0.3) > bobsExpected(0.1, 0.05) && bobsExpected(0, 0) < 0, true);
+
+    // skill check mode
+    const sc = new SkillCheck({}, P('A'));
+    throwAll(sc, 'T20 T20 T20 |' + ' | '.repeat(9) + 'D20 D20 D20 |' + ' | '.repeat(7) + 'D20');
+    eq('skill check: parts, scores, early finish', [sc.s.ps[0].p1points, sc.s.ps[0].p2hits, sc.s.ps[0].p3hits, sc.s.ps[0].p3darts, sc.s.visitClosed, sc.g.score[0]], [180, 3, 1, 1, true, 180 + 120 + 60]);
   }
 
   const failed = results.filter((r) => !r.ok);

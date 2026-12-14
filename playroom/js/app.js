@@ -12,6 +12,8 @@ import { boardSVG } from './dartboard.js';
 import { lineChart, PLAYER_COLORS } from './charts.js';
 import { BOT_LEVELS, botPlayer, botDart } from './bots.js';
 import { openPlace } from './engine.js';
+import { assess, progress, improvement, pHit, avgOf } from './skill.js';
+import { nextDrill, rateDrill, prefsOf, goalProgress, LEVELS, MINUTES, FOCUS, CHECK_EVERY } from './trainer.js';
 import { computeLeague, lineup, stakes, monthStats, leagueMonths, nextFour, LEAGUE_TYPES, START, NEW_GAMES } from './league.js';
 
 const ALL = [...GAMES, ...TRAININGS];
@@ -461,7 +463,7 @@ function route() {
     a.dataset.nav === page || (a.dataset.nav === 'home' && ['home', 'setup', 'game', 'remote'].includes(page))));
   $app.className = page === 'game' || page === 'remote' ? 'full' : '';
   ({ home: renderHome, setup: () => renderSetup(parts[1]), game: renderGame, remote: renderRemote,
-     stats: () => renderStats(parts[1]), league: () => renderLeague(parts[1]), players: renderPlayers, settings: renderSettings }[page] || renderHome)();
+     stats: () => renderStats(parts[1]), league: () => renderLeague(parts[1]), trainer: () => renderTrainer(parts[1]), players: renderPlayers, settings: renderSettings }[page] || renderHome)();
 }
 window.addEventListener('hashchange', route);
 
@@ -541,6 +543,9 @@ async function renderSetup(id) {
   const fromLeague = sessionStorage.getItem('leagueNext') === id;
   sessionStorage.removeItem('leagueNext');
   let leagueOn = fromLeague || store.get('leagueOn.' + id, false);
+  let trainerExtra = null;                       // a trainer drill opened here to change its settings
+  try { const tn = JSON.parse(sessionStorage.getItem('trainerNext') || 'null'); if (tn && tn.id === id) trainerExtra = tn.extra; } catch { /* ignore */ }
+  sessionStorage.removeItem('trainerNext');
 
   const draw = () => {
     const pool = players.filter((p) => !chosen.includes(p.id));
@@ -614,7 +619,7 @@ async function renderSetup(id) {
       api.send('POST', 'players/touch', { ids: chosen.filter((pid) => known.has(pid)) });
       if (game && !game.s.matchOver && !confirm(t('A game is running here. Replace it?'))) return;
       store.set('leagueOn.' + id, leagueOn);
-      hostGame(new G({ ...cfg, ...(lgOk && leagueOn ? { league: true } : {}) }, chosen.map(who)));
+      hostGame(new G({ ...cfg, ...(lgOk && leagueOn ? { league: true } : {}), ...(trainerExtra && chosen.length === 1 ? trainerExtra : {}) }, chosen.map(who)));
       prefetchNames();
       location.hash = '#/game';
     };
@@ -807,6 +812,7 @@ function renderResults() {
       ${open >= 2 ? `<p class="mut">${t('Places marked – are not played out. Play on to decide them, or leave them open: in the league only the decided places count.')}</p>` : ''}
       <p class="mut">${t('Results are saved to the statistics.')}</p>
     </div>
+    ${game.cfg.trainer ? `<div id="trainerbox" class="card tr-box" style="max-width:760px;margin:12px auto 0"></div>` : ''}
     ${game.cfg.league ? `<div id="leaguebox" class="card lg-box">${leagueBox.id === lastHistoryId && lastHistoryId ? leagueBox.html : ''}</div>` : ''}
     ${resultsVisuals()}`;
   document.getElementById('rematch').onclick = () => {
@@ -822,6 +828,7 @@ function renderResults() {
   const po = document.getElementById('playon');
   if (po) po.onclick = () => act(() => game.playOn(), { silent: true });
   if (game.cfg.league) fillLeagueBox();
+  if (game.cfg.trainer) fillTrainerBox();
   document.getElementById('home').onclick = async () => { game = null; await api.send('DELETE', 'active'); location.hash = '#/'; };
 }
 
@@ -930,7 +937,7 @@ async function renderPlayers() {
   $app.innerHTML = `<h1>${t('Players')}</h1>
     <div class="card"><form id="newp" class="row"><input type="text" id="newname" placeholder="${t('New player name')}" maxlength="24" style="flex:1"><button class="primary">${t('Add')}</button></form></div>
     <div class="card"><ul class="plist">${players.map((p) => `<li><span class="nm">${esc(p.name)}</span>
-      <a href="#/stats/${p.id}"><button>${t('Stats')}</button></a><button data-ren="${p.id}">${t('Rename')}</button><button data-del="${p.id}" class="danger">${t('Remove')}</button></li>`).join('')
+      <a href="#/trainer/${p.id}"><button>${t('Trainer')}</button></a><a href="#/stats/${p.id}"><button>${t('Stats')}</button></a><button data-ren="${p.id}">${t('Rename')}</button><button data-del="${p.id}" class="danger">${t('Remove')}</button></li>`).join('')
       || `<li class="mut">${t('No players yet.')}</li>`}</ul></div>`;
   document.getElementById('newp').onsubmit = async (e) => {
     e.preventDefault();
@@ -1003,6 +1010,155 @@ async function renderStats(pid) {
   $app.querySelectorAll('[data-delh]').forEach((b) => b.onclick = async () => {
     if (confirm(t('Delete this session from the statistics (for all its players)?'))) { await api.send('DELETE', 'history/' + b.dataset.delh); renderStats(pid); }
   });
+}
+
+// ------------------------------------------------------------------ personal trainer
+const LEVEL_LABEL = { beginner: 'Beginner level', casual: 'Casual level', club: 'Club level', league: 'League level', pro: 'Pro level', world: 'World class' };
+const levelName = (id) => t(LEVEL_LABEL[id] || id);
+const AREA_LABEL = { auto: 'Automatic', scoring: 'Scoring power', doubles: 'Doubles', finishing: 'Finishing', basics: 'Basics', check: 'Skill check' };
+const areaName = (a) => t(AREA_LABEL[a] || a);
+const reasonText = ([key, vars]) => t(key, { ...vars, ...(vars.d ? { d: levelName(vars.d) } : {}), ...(vars.s ? { s: levelName(vars.s) } : {}), ...(vars.area ? { area: areaName(vars.area) } : {}) });
+const goalText = (g) => (g ? t(g.text, { v: g.value }) : '');
+// the level scale: spread 100 mm (left) … 5 mm (right), log
+const scalePos = (sigma) => Math.min(100, Math.max(0, ((Math.log(100) - Math.log(sigma)) / (Math.log(100) - Math.log(5))) * 100));
+
+/** "Doubles practice: Order D1 → D20 · Darts per double 6 darts" */
+function drillSettings(G, cfg) {
+  return G.settings.filter((st) => cfg[st.key] !== undefined).map((st) => {
+    const o = st.options.find(([v]) => String(v) === String(cfg[st.key]));
+    return `${tr(st.label)}: ${o ? tr(o[1]) : cfg[st.key]}`;
+  }).join(' · ');
+}
+
+function levelBar(e) {
+  const l = scalePos(e.hi), r = scalePos(e.lo), m = scalePos(e.sigma);
+  const ticks = LEVELS.slice(0, -1).map((lv, k) => scalePos(Math.sqrt(lv.sigma * LEVELS[k + 1].sigma)));
+  return `<div class="tr-scale" role="img" aria-label="${esc(levelName(e.level))}">
+    ${ticks.map((x) => `<i class="tick" style="left:${x}%"></i>`).join('')}
+    <i class="band" style="left:${l}%;width:${Math.max(1, r - l)}%"></i><i class="dot" style="left:${m}%"></i></div>`;
+}
+
+function startDrill(nd, player) {
+  const G = BY_ID[nd.type];
+  if (!G) return;
+  if (game && !game.s.matchOver && !confirm(t('A game is running here. Replace it?'))) return;
+  hostGame(new G(nd.cfg, [{ id: player.id, name: player.name }]));
+  location.hash = '#/game';
+  if (page === 'game') renderGame();
+}
+
+async function trainerData(pid) {
+  const [hist, all] = await Promise.all([api.get('history?player=' + encodeURIComponent(pid)), api.get('trainer')]);
+  const now = Date.now() / 1000, A = assess(hist, pid, now);
+  let saved = (all && all[pid]) || {};
+  if (A.overall.enough && !saved.startSigma) saved = await api.send('PUT', 'trainer/' + pid, { startSigma: A.overall.sigma });
+  const prefs = prefsOf({ [pid]: saved }, pid);
+  return { hist, now, A, saved, prefs, nd: nextDrill(A, prefs, hist, pid, now) };
+}
+
+async function renderTrainer(pid) {
+  const players = await api.get('players');
+  const remembered = store.get('trainer.pid', '');
+  if (!pid && players.length) { location.hash = '#/trainer/' + (players.some((p) => p.id === remembered) ? remembered : players[0].id); return; }
+  const chips = players.map((p) => `<a href="#/trainer/${p.id}"><button class="pchip" style="${p.id === pid ? 'background:var(--acc);color:#001425' : ''}">${esc(p.name)}</button></a>`).join('');
+  const player = players.find((p) => p.id === pid);
+  if (!player) { $app.innerHTML = `<h1>${t('Trainer')}</h1><p class="mut">${t('No players yet.')} <a href="#/players">${t('Players')}</a></p>`; return; }
+  store.set('trainer.pid', pid);
+  const { hist, now, A, saved, prefs, nd } = await trainerData(pid);
+  const G = BY_ID[nd.type];
+  const O = A.overall;
+
+  // ---- level
+  const areaRow = (key, e) => {
+    if (!e.darts) return `<tr><td>${areaName(key)}</td><td colspan="2" class="mut">${t('No data yet')}</td></tr>`;
+    const val = key === 'scoring' ? t('≈ {v} average', { v: Math.round(e.avgEq) }) : t('≈ {v} % on doubles', { v: Math.round(100 * pHit('D', e.sigma)) });
+    const weak = A.scoring.enough && A.doubles.enough && e.sigma > 1.15 * Math.min(A.scoring.sigma, A.doubles.sigma);
+    return `<tr><td>${areaName(key)}${weak ? ` <span class="chip tr-weak">${t('focus')}</span>` : ''}</td><td><b>${esc(levelName(e.level))}</b> <span class="mut">${esc(val)}${e.enough ? '' : ' · ' + t('few darts')}</span></td><td class="tr-barcell">${levelBar(e)}</td></tr>`;
+  };
+  const levelCard = O.darts ? `<div class="card">
+      <div class="row spread"><h3>${t('Your level')}</h3><span class="mut">${t('{n} darts, last {d} days', { n: O.thrown, d: 120 })}</span></div>
+      <div class="tr-level"><b>${esc(levelName(O.level))}</b><span>${t('≈ {avg} 3-dart average', { avg: Math.round(O.avgEq) })} <span class="mut">(${t('95 %: {lo}–{hi}', { lo: Math.round(O.avgLo), hi: Math.round(O.avgHi) })})</span></span></div>
+      ${levelBar(O)}
+      <div class="tr-scalelabels">${LEVELS.map((l, k) => {
+        const a = k ? scalePos(Math.sqrt(LEVELS[k - 1].sigma * l.sigma)) : 0, b = k < LEVELS.length - 1 ? scalePos(Math.sqrt(l.sigma * LEVELS[k + 1].sigma)) : 100;
+        return `<span style="left:${(a + b) / 2}%">${esc(levelName(l.id))}</span>`;
+      }).join('')}</div>
+      <table class="lg-table" style="margin-top:12px">${areaRow('scoring', A.scoring)}${areaRow('doubles', A.doubles)}</table>
+      <p class="mut"><small>${t('Measured from every dart with a known target – skill checks, trainings and games – on the same scale as the computer opponents. The bar shows where your level is with 95 % certainty; newer darts count more. It narrows the more you throw.')}</small></p>
+    </div>` : `<div class="card"><h3>${t('Your level')}</h3><p class="mut">${t('Not measured yet. Start with the skill check above – about ten minutes.')}</p></div>`;
+
+  // ---- next drill
+  const drillCard = `<div class="card tr-next"><h3>${t('Next drill')}</h3>
+    <div class="tr-drill"><b>${esc(tr(G.title))}</b> <span class="chip">${esc(areaName(nd.area))}</span>
+      <div class="mut">${esc(drillSettings(G, nd.cfg))}</div></div>
+    <p>${esc(reasonText(nd.reason))}</p>
+    ${nd.goal ? `<p class="tr-goal">🎯 ${esc(goalText(nd.goal))}</p>` : ''}
+    <div class="row"><button id="trstart" class="primary">${t('Start')}</button>${G.settings.length ? `<button id="trchange" class="ghost">${t('Change settings')}</button>` : ''}</div></div>`;
+
+  // ---- progress
+  const day = (ts) => new Date(ts * 1000).toLocaleDateString(locale(), { day: 'numeric', month: 'numeric' });
+  const prog = progress(hist, pid, now), imp = improvement(hist, pid, now);
+  const chart = prog.length >= 2 ? lineChart([
+    { name: t('Level (as average)'), values: prog.map((p) => Math.round(p.avgEq)), color: PLAYER_COLORS[0] },
+    { name: t('95 % range, top'), values: prog.map((p) => Math.round(p.avgHi)), color: '#5b6b80' },
+    { name: t('95 % range, bottom'), values: prog.map((p) => Math.round(p.avgLo)), color: '#5b6b80' },
+  ], { label: t('Your level over time'), xLabels: prog.map((p) => day(p.ts)), decimals: 0 }) : `<p class="mut">${t('The chart starts after two weeks of training.')}</p>`;
+  const verdict = {
+    better: t('You have improved: {d} points of average since your first four weeks – more than normal ups and downs.', { d: imp.change ? '+' + Math.round(imp.change) : '' }),
+    worse: t('Your level is {d} points below your first four weeks – more than normal ups and downs.', { d: imp.change ? Math.round(imp.change) : '' }),
+    same: t('No change beyond normal ups and downs yet ({d} points against your first four weeks).', { d: imp.change !== undefined ? signed(imp.change) : '' }),
+    early: t('Too early to tell. The trainer compares your first four weeks with your latest four – it needs eight weeks of darts.'),
+  }[imp.verdict];
+  const goalLv = LEVELS.find((l) => l.id === prefs.goal);
+  const gp = goalProgress(A, prefs, saved.startSigma);
+  const progressCard = `<div class="card"><h3>${t('Progress')}</h3>${chart}<p>${esc(verdict)}</p>
+    ${goalLv && gp !== null ? `<div class="tr-goalbar"><span>${t('Goal: {level}', { level: esc(levelName(goalLv.id)) })}</span><div class="lg-prob"><i style="width:${(gp * 100).toFixed(0)}%;background:${PLAYER_COLORS[2]}"></i><i></i></div><span class="mut">${Math.round(gp * 100)} %</span></div>` : ''}
+    ${A.checks.length ? `<h4>${t('Skill checks')}</h4><table class="lg-table">${A.checks.slice(-6).reverse().map((c) => `<tr><td class="mut">${fmtDate(c.ts)}</td><td class="num"><b>${c.score}</b></td></tr>`).join('')}</table>
+      <p class="mut"><small>${t('The trainer asks for a new skill check every {n} days.', { n: CHECK_EVERY })}</small></p>` : ''}</div>`;
+
+  // ---- settings
+  const sel = (id, opts, val) => `<select id="${id}" style="width:auto">${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(val) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  const settingsCard = `<div class="card"><h3>${t('Trainer settings')}</h3>
+    <div class="setting"><label>${t('Minutes per drill')}</label>${sel('trmin', MINUTES.map((m) => [m, t('{n} minutes', { n: m })]), prefs.minutes)}</div>
+    <div class="setting"><label>${t('Focus')}</label>${sel('trfocus', FOCUS.map((f) => [f, areaName(f)]), prefs.focus)}</div>
+    <div class="setting"><label>${t('Goal')}</label>${sel('trgoal', [['', t('none')], ...LEVELS.map((l) => [l.id, levelName(l.id)])], prefs.goal)}</div>
+    <p class="mut"><small>${t('Saved on the box for {name}.', { name: esc(player.name) })}</small></p></div>`;
+
+  $app.innerHTML = `<h1>${t('Trainer')}</h1><div class="pchips">${chips}</div><h2>${esc(player.name)}</h2>
+    ${drillCard}${levelCard}${progressCard}${settingsCard}`;
+  document.getElementById('trstart').onclick = () => startDrill(nd, player);
+  const ch = document.getElementById('trchange');
+  if (ch) ch.onclick = () => {
+    const { trainer, drill, goal, ...plain } = nd.cfg;
+    store.set('cfg.' + nd.type, { ...store.get('cfg.' + nd.type, {}), ...plain });
+    store.set('lastPlayers.' + nd.type, [pid]);
+    sessionStorage.setItem('trainerNext', JSON.stringify({ id: nd.type, extra: { trainer, drill, goal } }));
+    location.hash = '#/setup/' + nd.type;
+  };
+  const save = async (k, v) => { await api.send('PUT', 'trainer/' + pid, { [k]: v }); renderTrainer(pid); };
+  document.getElementById('trmin').onchange = (e) => save('minutes', +e.target.value);
+  document.getElementById('trfocus').onchange = (e) => save('focus', e.target.value);
+  document.getElementById('trgoal').onchange = (e) => save('goal', e.target.value);
+}
+
+/** after a trainer drill: the result against its goal, and the next drill */
+async function fillTrainerBox() {
+  await savePending;
+  const el = () => document.getElementById('trainerbox');
+  if (!el() || game.people.length !== 1) { if (el()) el().remove(); return; }
+  const g = game, person = g.people[0];
+  const rec = { stats: { [person.id]: g.summary(0) } };
+  const r = rateDrill(rec, person.id, g.cfg.goal);
+  const { A, nd } = await trainerData(person.id);
+  if (!el() || game !== g) return;
+  const res = !r ? '' : r.met === true ? `✓ ${t('Goal reached: {v} (goal {g}).', { v: r.value, g: r.goal })}`
+    : r.met === false ? `${t('Goal {g} – this time {v}. It is set just above your level: keep at it.', { v: r.value ?? '–', g: r.goal })}`
+      : r.value !== null && r.value !== undefined ? t('Result: {v}. That is your benchmark for next time.', { v: r.value }) : '';
+  const lvl = A.overall.darts ? t('Your level: {level} (≈ {avg} 3-dart average).', { level: levelName(A.overall.level), avg: Math.round(A.overall.avgEq) }) : '';
+  el().innerHTML = `<h3>🎯 ${t('Trainer')}</h3>${res ? `<p>${esc(res)}</p>` : ''}${lvl ? `<p class="mut">${esc(lvl)}</p>` : ''}
+    <p>${t('Next: {drill}', { drill: `<b>${esc(tr(BY_ID[nd.type].title))}</b>` })} <span class="mut">– ${esc(reasonText(nd.reason))}</span></p>
+    <div class="row"><button id="trnext" class="primary">${t('Next drill')}</button><a href="#/trainer/${person.id}"><button class="ghost">${t('Back to the trainer')}</button></a></div>`;
+  document.getElementById('trnext').onclick = () => startDrill(nd, person);
 }
 
 // ------------------------------------------------------------------ league
