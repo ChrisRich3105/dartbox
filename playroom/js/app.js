@@ -10,9 +10,10 @@ import { callerParts, prewarmList } from './caller.js';
 import { celebrate, tween } from './fx.js';
 import { boardSVG } from './dartboard.js';
 import { lineChart, PLAYER_COLORS } from './charts.js';
-import { BOT_LEVELS, botPlayer, botDart } from './bots.js';
+import { BOT_LEVELS, botPlayer, botDart, aimPoint } from './bots.js';
+import { aimMap, aimAdvice } from './aim.js';
 import { openPlace } from './engine.js';
-import { assess, progress, improvement, pHit, avgOf } from './skill.js';
+import { assess, progress, improvement, pHit, avgOf, MIN_DARTS } from './skill.js';
 import { nextDrill, rateDrill, prefsOf, goalProgress, LEVELS, MINUTES, FOCUS, CHECK_EVERY } from './trainer.js';
 import { computeLeague, lineup, stakes, monthStats, leagueMonths, nextFour, LEAGUE_TYPES, START, NEW_GAMES } from './league.js';
 
@@ -73,6 +74,7 @@ function restoreGame(data) {
 }
 
 function hostGame(g) {
+  qualityFlush();
   briefSeen = new Set(); closeBriefing();
   game = g; sel = null; mod = 1; lastMsgT = Date.now(); lastHistoryId = null;
   board.seen = null; board.key = null; remoteIn.since = null;
@@ -100,6 +102,7 @@ function act(fn, { silent = false } = {}) {
   game.events = [];
   const r = fn();
   const s = game.s;
+  qualityTrack();
   const shown = silent ? false : handleEvents(game.events);
   game.events = [];
   if (s.msg && s.msg.t > lastMsgT) { lastMsgT = s.msg.t; if (!shown) toast(tr(s.msg.text), s.msg.kind); }
@@ -216,14 +219,14 @@ async function saveHistory(partial) {
 
 function inputDart(d) {
   closeBriefing();
-  if (sel !== null) { const i = sel; sel = null; act(() => game.correct(i, d), { silent: true }); }
+  if (sel !== null) { const i = sel; sel = null; correctDart(i, d); }
   else if (botTurn()) toast(t('{name} is throwing', { name: game.throwerName() }));
   else act(() => game.dart(d));
 }
 function undoAction() { sel = null; botPauseUntil = Date.now() + BOT_UNDO_PAUSE_MS; act(() => game.undo(), { silent: true }); }
 
 // ------------------------------------------------------------------ Autodarts board input
-const board = { on: store.get('board', true), seen: null, key: null, st: null, health: null, takeoutSince: 0, gap: false };
+const board = { on: store.get('board', true), seen: null, key: null, st: null, seq: null, health: null, takeoutSince: 0, gap: false };
 const TAKEOUT_STUCK_MS = 20000;
 const isTakeout = (st) => !!(st && st.status && st.status.startsWith('takeout'));
 const takeoutStuck = () => board.takeoutSince > 0 && Date.now() - board.takeoutSince > TAKEOUT_STUCK_MS;
@@ -236,6 +239,9 @@ function boardChip() {
   if (!st.ok) { c.className = 'chip err'; c.textContent = t('Board offline'); return; }
   if (h && h.ok && h.calibrating) { c.className = 'chip wait'; c.textContent = t('Board: calibrating …'); return; }
   if (h && h.ok && h.calibrated === false) { c.className = 'chip err'; c.textContent = t('Board: not calibrated'); return; }
+  const cam = boardWarning(h, 'camera');
+  if (cam) { c.className = 'chip err'; c.textContent = t('Board: camera {n} not working', { n: cam.cam }); return; }
+  if (boardWarning(h, 'hand')) { c.className = 'chip err'; c.textContent = t('Board sees a hand – tap'); return; }
   if (st.running === false) { c.className = 'chip wait'; c.textContent = t('Board: stopped'); return; }
   if (isTakeout(st)) {
     const stuck = takeoutStuck();
@@ -243,9 +249,13 @@ function boardChip() {
     c.textContent = stuck ? t('Takeout stuck? Tap') : t('Board: takeout');
     return;
   }
+  if (boardWarning(h, 'recalibrate') && !st.throws.length) { c.className = 'chip wait'; c.textContent = t('Board: calibration advised'); return; }
   c.className = 'chip on';
   c.textContent = t('Board on · {n} in board', { n: st.throws.length });
 }
+
+/** a warning of the box's board watch (camera, hand, recalibrate), or undefined */
+const boardWarning = (h, kind) => (h && h.ok && Array.isArray(h.warnings) ? h.warnings.find((w) => w.kind === kind) : undefined);
 
 document.getElementById('boardchip').onclick = () => openBoardPanel();
 
@@ -321,6 +331,14 @@ function boardHeadline(h) {
   if (!h.ok) return ['err', '⚠', t('Board manager not reachable'), t('Is Autodarts running on the box? A restart of the box usually helps.')];
   if (h.calibrating) return ['wait', '🎯', t('Calibrating …'), t('Keep the board empty until it is finished.')];
   if (h.calibrated === false) return ['err', '⚠', t('Not calibrated'), t('Take all darts out of the board and press Calibrate.')];
+  const cam = boardWarning(h, 'camera');
+  if (cam) return ['err', '📷', t('Camera {n} delivers no picture', { n: cam.cam }), t('Check its USB cable, then press Restart cameras.')];
+  const hand = boardWarning(h, 'hand');
+  if (hand) {
+    return ['err', '✋', t('The board keeps seeing a hand'), hand.restarted
+      ? t('The box restarted the detection, but the board still sees one. A light shining on the board can cause this – switch it off, or press Restart detection.')
+      : t('Nothing in front of the board? Press Restart detection. A light shining on the board can cause this.')];
+  }
   if (h.running === false) return ['wait', '⏸', t('Detection is stopped'), t('Press Start to detect darts again.')];
   if (isTakeout(h)) {
     return takeoutStuck()
@@ -344,6 +362,11 @@ function renderBoardSheet(h) {
     return `<span class="bp-camchip ${cls}" title="${esc(t('Calibration error (lower is better)'))}">${t('Cam {n}', { n: i + 1 })}: ${what}${err}${c.fps ? ` · ${c.fps} fps` : ''}</span>`;
   }).join('') : '';
   const inBoard = ok && h.throws && h.throws.length ? h.throws.map((d) => esc(label(d))).join(' · ') : '';
+  const recal = boardWarning(h, 'recalibrate');
+  const fixed = ok && Array.isArray(h.fixes) && h.fixes.length ? h.fixes.slice(-3).reverse().map((f) => {
+    const when = new Date(f.t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return `${when} ${esc(f.what === 'hand' ? t('detection restarted (hand seen)') : t('stuck takeout reset'))}${f.ok ? '' : ' ' + esc(t('(failed)'))}`;
+  }).join(' · ') : '';
   const dis = (cond) => (cond ? '' : 'disabled');
   sheet.innerHTML = `
     <div class="bp-head"><h2>${t('Autodarts board')}</h2><button class="ghost bp-x" data-bp="close" aria-label="${esc(t('Close'))}">✕</button></div>
@@ -356,7 +379,10 @@ function renderBoardSheet(h) {
       ${h.version ? `<div class="mut">${t('Board manager')} ${esc(h.version)}${h.cpu !== null && h.cpu !== undefined ? ` · CPU ${h.cpu}%` : ''}</div>` : ''}
     </div>` : ''}
     ${cams ? `<div class="bp-cams">${cams}</div>` : ''}
+    ${recal ? `<p class="bp-note">⚠ ${esc(t('{rate} % of the last {n} darts the board saw had to be corrected by hand. Calibrating usually helps.', { rate: recal.rate, n: recal.darts }))}</p>` : ''}
+    ${fixed ? `<p class="mut"><small>${t('Fixed by the box')}: ${fixed}</small></p>` : ''}
     <div class="bp-actions">
+      ${boardWarning(h, 'hand') ? `<button class="primary" data-bp="redetect" ${dis(!busy)}>${busy === 'redetect' ? '…' : t('⟳ Restart detection')}<small>${t('stop and start')}</small></button>` : ''}
       <button class="primary" data-bp="reset" ${dis(ok && !busy)}>${busy === 'reset' ? '…' : t('↺ Reset')}<small>${t('stuck takeout, wrong darts')}</small></button>
       <button data-bp="calibrate" ${dis(ok && !busy && !h.calibrating)}>${busy === 'calibrate' ? '…' : t('🎯 Calibrate')}<small>${t('board must be empty')}</small></button>
       ${ok && h.running === false
@@ -390,7 +416,7 @@ async function boardAction(a) {
   if (r.ok) {
     if (a === 'reset') { board.takeoutSince = 0; board.seen = null; }
     toast({ reset: t('Board reset'), calibrate: t('Calibration started'), start: t('Detection started'),
-            stop: t('Detection stopped'), restart: t('Cameras restarting …') }[a], 'ok');
+            stop: t('Detection stopped'), restart: t('Cameras restarting …'), redetect: t('Detection restarted') }[a], 'ok');
   } else {
     toast(t('The board manager did not accept that ({error})', { error: r.error || '?' }), 'err', 4000);
   }
@@ -403,11 +429,18 @@ function setBoardOn(on) {
   toast(board.on ? t('Automatic detection on') : t('Automatic detection off – enter darts manually'), 'info');
 }
 
+// While the box has a live connection to the board manager (its websocket), /api/board?since=N
+// answers the moment something changes, so a dart shows at once; otherwise it is polled.
 async function pollBoard() {
+  let wait = 350;
   try {
-    if (!board.on) return;
+    if (!board.on) { board.seq = null; return; }
     let st;
-    try { st = await api.get('board'); } catch { st = { ok: false, throws: [] }; }
+    try {
+      st = await api.get('board' + (board.seq !== null ? '?since=' + board.seq : ''));
+    } catch { st = { ok: false, throws: [] }; wait = 1000; }
+    board.seq = st.live && Number.isFinite(st.seq) ? st.seq : null;
+    if (st.live) wait = 0;
     board.st = st;
     if (isTakeout(st)) { if (!board.takeoutSince) board.takeoutSince = Date.now(); } else board.takeoutSince = 0;
     if (!game) { board.seen = null; return; }
@@ -427,12 +460,39 @@ async function pollBoard() {
       const d = t[board.seen++];
       if (!board.key) board.key = keyOf();
       const at = boardPos(d);                    // where the board saw it, in mm (if it says)
-      if (game.canThrow() && !botTurn()) act(() => game.dart({ n: d.n, m: d.m, ...(at ? { x: at[0], y: at[1] } : {}) }));
+      if (game.canThrow() && !botTurn()) {
+        qualityTrack();
+        const idx = game.s.visit.length;
+        if (act(() => game.dart({ n: d.n, m: d.m, ...(at ? { x: at[0], y: at[1] } : {}) }))) quality.board.add(idx);
+      }
     }
   } finally {
     boardChip();
-    setTimeout(pollBoard, 350);
+    setTimeout(pollBoard, wait);
   }
+}
+
+// ------------------------------------------------------------------ detection quality
+// Which darts of the current visit came from the board, and which of them were then corrected
+// by hand. Reported per visit; many corrections make the board panel suggest calibrating.
+const quality = { key: null, board: new Set(), fixed: new Set() };
+function qualityFlush() {
+  if (quality.key && quality.board.size) {
+    api.send('POST', 'board/quality', { darts: quality.board.size, corrected: quality.fixed.size }).catch(() => {});
+  }
+  quality.key = null; quality.board.clear(); quality.fixed.clear();
+}
+/** call before and after game actions: a new visit (or the end of the game) reports the last one */
+function qualityTrack() {
+  const k = game && !game.s.matchOver ? keyOf() : null;
+  if (k !== quality.key) { qualityFlush(); quality.key = k; }
+}
+/** correct dart i of the visit; counts against the board if the board had thrown it */
+function correctDart(i, d) {
+  qualityTrack();
+  const old = game.s.visit[i];
+  const changed = !old || old.n !== d.n || old.m !== d.m;
+  if (act(() => game.correct(i, d), { silent: true }) && changed && quality.board.has(i)) quality.fixed.add(i);
 }
 
 // ------------------------------------------------------------------ phone remote: host side
@@ -445,7 +505,7 @@ async function pollRemote() {
     for (const it of r.items) {
       remoteIn.since = Math.max(remoteIn.since, it.seq);
       if (it.action === 'dart' && it.dart) { if (!botTurn()) act(() => game.dart(it.dart)); }
-      else if (it.action === 'correct' && it.dart) act(() => game.correct(it.index, it.dart), { silent: true });
+      else if (it.action === 'correct' && it.dart) correctDart(it.index, it.dart);
       else if (it.action === 'undo') undoAction();
       else if (it.action === 'next') { if (!botTurn()) act(() => game.next()); }
     }
@@ -787,7 +847,7 @@ async function endGame() {
     if (!confirm(t('End the training session? The darts thrown so far are saved to your statistics.'))) return;
     await saveHistory(true);
   } else if (!confirm(t('End this game without a result?'))) return;
-  game = null;
+  qualityFlush(); game = null;
   await api.send('DELETE', 'active');
   location.hash = '#/';
 }
@@ -835,7 +895,7 @@ function renderResults() {
   if (po) po.onclick = () => act(() => game.playOn(), { silent: true });
   if (game.cfg.league) fillLeagueBox();
   if (game.cfg.trainer) fillTrainerBox();
-  document.getElementById('home').onclick = async () => { game = null; await api.send('DELETE', 'active'); location.hash = '#/'; };
+  document.getElementById('home').onclick = async () => { qualityFlush(); game = null; await api.send('DELETE', 'active'); location.hash = '#/'; };
 }
 
 const TRACE_LABEL = { x01: 'Points left (last leg)', cricket: 'Score (last leg)', atc: 'Targets done', killer: 'Lives',
@@ -1113,6 +1173,53 @@ function showBriefing(b) {
 }
 function closeBriefing() { const el = document.getElementById('brief'); if (el) el.remove(); }
 
+// ---- where to aim (aim.js): a heat map of points per dart for the player's spread
+const AIM_RAMP = [[0, [12, 24, 52]], [0.4, [38, 78, 150]], [0.65, [32, 170, 160]], [0.85, [245, 211, 94]], [1, [255, 77, 46]]];
+function aimColor(f) {
+  for (let k = 1; k < AIM_RAMP.length; k++) {
+    const [b, cb] = AIM_RAMP[k], [a, ca] = AIM_RAMP[k - 1];
+    if (f <= b) { const u = (f - a) / (b - a); return ca.map((c, i) => Math.round(c + (cb[i] - c) * u)); }
+  }
+  return AIM_RAMP[AIM_RAMP.length - 1][1];
+}
+function aimImage(m) {
+  const c = document.createElement('canvas');
+  c.width = c.height = m.size;
+  const ctx = c.getContext('2d'), img = ctx.createImageData(m.size, m.size);
+  for (let j = 0; j < m.size; j++) for (let i = 0; i < m.size; i++) {
+    if (Math.hypot(i - m.half, j - m.half) * m.cell > 171) continue;
+    const f = Math.min(Math.max((m.values[j * m.size + i] - m.min) / (m.max - m.min || 1), 0), 1);
+    const [r, g, b] = aimColor(f), o = 4 * (j * m.size + i);
+    img.data[o] = r; img.data[o + 1] = g; img.data[o + 2] = b; img.data[o + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return c.toDataURL();
+}
+
+function aimCard(S) {
+  const head = `<h3>${t('Where to aim')}</h3>`;
+  if (!S.darts) return '';
+  if (!S.enough) return `<div class="card">${head}<p class="mut">${t('Shown once the trainer has measured your scoring ({n} of {min} darts).', { n: Math.round(S.darts), min: MIN_DARTS.scoring })}</p></div>`;
+  const m = aimMap(S.sigma), adv = aimAdvice(S.sigma), b = adv.best;
+  const [tx, ty] = aimPoint({ n: 20, m: 3 });
+  const visit = (ppd) => Math.round(3 * ppd);
+  const where = adv.stay ? t('Stay on T20.')
+    : /^T/.test(b.key) ? t('Aim at {target}.', { target: b.key })
+      : b.key === '25' || b.key === 'Bull' ? t('Aim at the bull.')
+        : t('Aim at the marked spot: in the {n}, {mm} mm from the centre.', { n: b.key.slice(1), mm: Math.round(Math.hypot(b.x, b.y)) });
+  const svg = boardSVG({ overlay: { href: aimImage(m), half: (m.half + 0.5) * m.cell, marks: [
+    { x: tx, y: ty, kind: 'ref', title: 'T20' },
+    ...(adv.stay ? [] : [{ x: b.x, y: b.y, kind: 'best', title: esc(t('Best spot for you')) }]),
+  ] } });
+  return `<div class="card">${head}<div class="aimbox">${svg}<div class="aimtext">
+    <p><b>${esc(where)}</b></p>
+    <p>${t('Aiming at T20 (dashed ring) you score ≈ {a} points per visit.', { a: visit(adv.t20) })}
+      ${adv.stay ? t('No other spot gives you a point per visit or more.') : t('At the marked spot ≈ {b}, that is {g} more.', { b: visit(b.ppd), g: adv.gain.toFixed(1) })}</p>
+    <div class="aimscale"><span>${t('fewer points')}</span><i style="background:linear-gradient(90deg, ${AIM_RAMP.map(([f, c]) => `rgb(${c}) ${f * 100}%`).join(', ')})"></i><span>${t('more')}</span></div>
+    <p class="mut"><small>${t('For scoring, when the game does not ask for a number. Worked out from your scoring spread (≈ {s} mm) – the model assumes your darts scatter the same in every direction. The tighter your darts, the more T20 pays; with a wider spread T19 or the area around the bull score more, because a miss there still lands on big numbers.', { s: Math.round(S.sigma) })}</small></p>
+  </div></div></div>`;
+}
+
 async function trainerData(pid) {
   const [hist, all] = await Promise.all([api.get('history?player=' + encodeURIComponent(pid)), api.get('trainer')]);
   const now = Date.now() / 1000, A = assess(hist, pid, now);
@@ -1191,7 +1298,7 @@ async function renderTrainer(pid) {
     <p class="mut"><small>${t('Saved on the box for {name}.', { name: esc(player.name) })}</small></p></div>`;
 
   $app.innerHTML = `<h1>${t('Trainer')}</h1><div class="pchips">${chips}</div><h2>${esc(player.name)}</h2>
-    ${drillCard}${levelCard}${progressCard}${settingsCard}`;
+    ${drillCard}${levelCard}${aimCard(A.scoring)}${progressCard}${settingsCard}`;
   document.getElementById('trstart').onclick = () => startDrill(nd, player);
   const ch = document.getElementById('trchange');
   if (ch) ch.onclick = () => {

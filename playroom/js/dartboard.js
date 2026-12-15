@@ -2,6 +2,7 @@
 //
 //   boardSVG({ hits: [{n,m}…], targets: [{n,m}|{any:'D'|'T'}…], heat: {'T20': 12, …}, animate, small })
 //   boardSVG({ scatter: {'T20': 12, …}, pos: [[x, y, key], …], scatterMode: 'density' | 'mono', mark })   one dot per dart
+//   boardSVG({ overlay: { href, half, marks: [{x, y, kind: 'best'|'ref', title}] } })   a picture over the beds (aim map)
 //
 // Geometry follows the real board (mm): bull 6.35, 25-ring 15.9, treble 99–107, double 162–170.
 const ORDER = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5];
@@ -147,7 +148,25 @@ function scatterDots(heat, { pos = [], mode = 'mono', cap = 2500, mark = null, s
   return `<g class="b-scatter ${mode}" style="fill-opacity:${op.toFixed(2)}">${out.join('')}</g>${last}`;
 }
 
-export function boardSVG({ hits = [], targets = [], heat = null, scatter = null, pos = [], scatterMode = 'mono', mark = null, animate = false, small = false } = {}) {
+/** picture over the board (e.g. the aim map), the bed lines on top for orientation, and marks */
+function overlaySVG({ href, half, marks = [] }) {
+  const out = [`<image href="${href}" x="${-half}" y="${-half}" width="${2 * half}" height="${2 * half}" preserveAspectRatio="none" class="b-overlay"/>`];
+  const lines = [R.bull, R.ob, R.t1, R.t2, R.d1, R.d2].map((r) => `<circle r="${r}"/>`);
+  for (let k = 0; k < 20; k++) {
+    const [x1, y1] = pt(R.ob, -99 + k * 18), [x2, y2] = pt(R.d2, -99 + k * 18);
+    lines.push(`<path d="M${x1} ${y1}L${x2} ${y2}"/>`);
+  }
+  out.push(`<g class="b-lines">${lines.join('')}</g>`);
+  for (const m of marks) {
+    const title = m.title ? `<title>${m.title}</title>` : '';
+    out.push(m.kind === 'best'
+      ? `<g class="b-best" transform="translate(${m.x} ${m.y})"><circle r="9"/><path d="M-14 0H14M0 -14V14"/>${title}</g>`
+      : `<g class="b-ref" transform="translate(${m.x} ${m.y})"><circle r="7"/>${title}</g>`);
+  }
+  return out.join('');
+}
+
+export function boardSVG({ hits = [], targets = [], heat = null, scatter = null, pos = [], scatterMode = 'mono', mark = null, overlay = null, animate = false, small = false } = {}) {
   const parts = [];
   // base board
   parts.push(`<circle r="${R.num + 18}" class="b-frame"/>`);
@@ -181,6 +200,7 @@ export function boardSVG({ hits = [], targets = [], heat = null, scatter = null,
   }
 
   if (scatter) parts.push(scatterDots(scatter, { pos, mode: scatterMode, mark, small }));
+  if (overlay) parts.push(overlaySVG(overlay));
 
   // targets
   for (const t of targets) for (const [bed, n] of areas(t)) parts.push(`<path d="${areaPath(bed, n)}" class="b-target"/>`);

@@ -249,6 +249,7 @@ Everything can be switched off in **⚙ Settings** (per device, so the box's scr
 - **Your level, measured:** every dart with a known target counts – the *skill check* (a fixed ten-minute test: 10 visits at T20, three darts at eight doubles, six one-visit finishes), the training modes and X01 games alike. The trainer uses the same dart model as the computer opponents, so your level reads like theirs – *Beginner* to *World class* – plus the 3-dart average it equals. Scoring and doubles are measured separately.
 - **Honest numbers:** the level comes with a 95 % range that narrows the more you throw; newer darts count more (half after 30 days), the skill check twice. Over time the trainer compares your first four weeks with your latest four and only calls it *improved* when the change is bigger than normal ups and downs.
 - **One drill at a time:** the trainer picks the next drill from the training modes, with settings for your level (checkout ranges, darts per double, …) and a goal just above what your level predicts – aimed at your weaker side. After the drill: goal reached or not, and *Next drill*. A new skill check every three weeks. Every drill (and each part of the skill check) starts with a short card: what to do, what to aim at and how it counts – **?** in the game header shows it again.
+- **Where to aim:** a heat map of the board for your scoring spread – how many points a dart aimed at each spot scores on average. Tight groupings belong on T20; with a wider spread T19, and further on the area left of the bull, score more because the misses still land on big numbers. The card names the best spot and what it is worth against T20 (in points per visit), and only advises a change of a point per visit or more.
 - **Settings per player, saved on the box:** minutes per drill (10/20/30), focus (automatic, scoring, doubles, finishing) and a goal level with a progress bar. A results reset in the hub also clears the trainer's progress.
 
 **League** (🏅 *League* in the menu) – an office ladder with Elo ratings, like the ones for table tennis:
@@ -267,7 +268,9 @@ Everything can be switched off in **⚙ Settings** (per device, so the box's scr
 **Entering darts**
 
 - **Automatic:** with *Board on* (top right; on by default on the box's screen) darts detected by the Autodarts board are entered by themselves; pulling the darts out = next player.
-- **Board panel:** tap the board chip (top right) for the board's status – live camera picture, detection, calibration per camera – and one-tap **Reset** (stuck takeout), **Calibrate**, **Start/Stop detection** and **Restart cameras**. The chip turns red when the board isn't calibrated or hangs in takeout for more than 20 s. Automatic detection is **on by default on every device** (the board belongs to the box); switch it off per device in the same panel. If a game is already running on another screen, you can take it over or join as remote keypad.
+- **Instant darts:** the box listens to the board manager's live event stream, so a dart appears the moment the board sees it (polling takes over if the stream is unavailable).
+- **Board panel:** tap the board chip (top right) for the board's status – live camera picture, detection, calibration per camera – and one-tap **Reset** (stuck takeout), **Calibrate**, **Start/Stop detection** and **Restart cameras**. The chip turns red when the board isn't calibrated, hangs in takeout for more than 20 s, a camera delivers no picture for 15 s, or the board keeps seeing a hand.
+- **The box looks after the board:** a takeout that hangs on the empty board for 10 s is reset automatically (up to three times in a row). A hand the board keeps seeing for a minute although nothing moves (Board Manager 2.1, e.g. after switching on a light ring) gets a warning with **Restart detection**, and the box restarts the detection once by itself when the board is empty and no game is open. When more than a fifth of the last 100 detected darts had to be corrected by hand, the panel suggests calibrating. The panel lists what the box fixed. `BOARD_AUTO_FIX=0` turns the automatic fixes off. Automatic detection is **on by default on every device** (the board belongs to the box); switch it off per device in the same panel. If a game is already running on another screen, you can take it over or join as remote keypad.
 - **Keypad:** tap *Double* / *Treble*, then the number; *Next* = next player (missing darts count as misses). Tap a dart in the visit bar to correct it – also fixes wrong detections.
 - **Phone as remote keypad:** open the playroom on your phone while a game runs on the screen → *Remote keypad*.
 - **Keyboard:** Enter = next, Backspace = undo, D / T = double / treble, M = miss.
@@ -327,6 +330,7 @@ Everything lives in **`/etc/dartbox/dartbox.conf`**. After a change: `sudo syste
 | `KIOSK_START` | `autodarts` | what the screen opens after boot: `autodarts`, `playroom`, `board`, `hub` |
 | `AUTODARTS_URL` | `https://play.autodarts.io` | |
 | `BOARD_MANAGER_URL` | `http://localhost:3180` | Autodarts board manager (also the playroom's dart source) |
+| `BOARD_AUTO_FIX` | `1` | the playroom resets a takeout stuck on the empty board and restarts the detection when the board keeps seeing a hand; `0` = only warn |
 | `PLAYROOM_URL` | `http://localhost:8081/` | empty = hide the playroom |
 | `POWER_BUTTON_ENABLED` | `1` | `0` = normal power button behaviour |
 | `LANGUAGE` | `auto` | default language of hub and playroom: `auto` (browser), `de`, `en`; each device can override it in ⚙ Settings |
@@ -377,6 +381,7 @@ bin/dartbox-button          power-button multi-press
 bin/dartbox-usbreset        USB stick reset/config (udev)
 bin/dartbox-ctl             small CLI (status / hotspot / forget / connect / reset / reset-undo)
 lib/dartbox_common.py       shared helpers
+lib/dartbox_board.py        board manager websocket client + watch (stuck takeout/hand, cameras, detection quality)
 webui/index.html            the hub
 playroom/                   playroom web app (plain ES modules, no build step):
                               engine/games/training = rules, dartboard/charts/fx/sound = presentation
@@ -393,6 +398,7 @@ tests/                      static checks + game engine tests (also run in CI);
 ```bash
 bash tests/check-scripts.sh          # Python compiles, shell scripts parse, JSON valid
 node tests/run-engine-tests.mjs      # 90+ rule checks for all games and training modes
+python3 tests/test-board.py          # websocket client, board watch, playroom against a fake board manager
 ```
 
 **Making a release**

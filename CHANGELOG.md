@@ -5,6 +5,18 @@ All notable changes. The section of a version is used as its GitHub release note
 
 Format: `## vX.Y.Z – YYYY-MM-DD`, newest first.
 
+## v1.12.0 – 2026-12-15
+
+A box that looks after its board – and tells you where to aim.
+
+- **Darts appear at once:** the playroom now listens to the board manager's live event stream instead of asking several times a second. If the stream isn't available, it falls back to asking as before.
+- **Stuck takeout fixed by itself:** when the board hangs in *takeout* on an empty board for 10 seconds and counts no darts, the box resets it – up to three times in a row.
+- **"The board keeps seeing a hand":** some boards (Board Manager 2.1, e.g. after switching on a light ring) report a hand for minutes and detect nothing. After a minute of a hand that doesn't move, the board chip turns red and the board panel offers **Restart detection**. On an empty board with no game open, the box restarts the detection once by itself.
+- **Camera warning:** a camera that delivers no picture for 15 seconds while the board detects shows up in the chip and the panel.
+- **Calibrate when it's time:** when more than a fifth of the last 100 detected darts had to be corrected by hand, the panel suggests calibrating. Calibrating starts the count over.
+- The board panel lists what the box fixed by itself. Set `BOARD_AUTO_FIX=0` to get warnings only.
+- **Where to aim** (Trainer): a heat map of the board for your own spread – how many points a dart aimed at each spot scores on average, with the best spot marked. Tight groupings belong on T20; with a wider spread T19 or the area left of the bull score more, because the misses still land on big numbers. The card shows what the best spot is worth against T20 and only suggests a change when it gains you a point per visit or more.
+
 ## v1.11.1 – 2026-12-14
 
 Clearer trainer drills.

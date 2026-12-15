@@ -30,11 +30,13 @@ Serves the playroom web app and a small JSON API:
   GET    /api/about                      version, support link, update hint, default language
   GET    /api/voices                     natural caller voices installed on the box {"de": true, …}
   GET    /api/say?lang=&style=&text=     caller phrase as WAV (Piper TTS, cached on disk)
-  GET    /api/board                      normalised Autodarts board manager state
+  GET    /api/board[?since=N]            normalised Autodarts board manager state {…, seq, live}; with since,
+                                         waits (while the board's websocket is live) until seq > N or 15 s pass
   POST   /api/board/reset                reset the board manager (stuck takeout)
-  GET    /api/board/status               board health: detection running, calibration, cameras
+  GET    /api/board/status               board health: detection running, calibration, cameras, warnings
   GET    /api/board/image                live camera picture (JPEG) from the board manager
-  POST   /api/board/{calibrate|start|stop|restart}   board manager commands
+  POST   /api/board/{calibrate|start|stop|restart|redetect}   board manager commands (redetect = stop + start)
+  POST   /api/board/quality  {darts, corrected}   board darts of a visit and how many were corrected by hand
 
 Data lives in /var/lib/dartbox/playroom (override with DARTBOX_PLAYROOM_DATA).
 """
@@ -54,6 +56,8 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, "/usr/local/lib/dartbox")
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))   # running from the repo
+from dartbox_board import BoardWatch, DetectionQuality, EventStream, ws_url  # noqa: E402
 try:
     from dartbox_common import load_config, release_info
 except ImportError:                                    # running outside the box
@@ -241,8 +245,12 @@ def trainer_prefs(old, data):
 
 LOCK = threading.Lock()
 INPUT = {"seq": 0, "items": []}          # remote keypad queue (in memory)
-BOARD_CACHE = {"t": 0.0, "data": None}
+BOARD_CACHE = {"t": 0.0, "data": None, "seq": 0}
+BOARD_COND = threading.Condition()        # guards BOARD_CACHE / BOARD_LIVE, wakes long-polls of /api/board
+BOARD_LIVE = {"on": False}               # the board manager's websocket is connected
 SYSTEM_CACHE = {"t": 0.0, "data": None}
+QUALITY = os.path.join(DATA, "board-quality.json")
+WATCH = BoardWatch()                     # stuck board / camera / quality watch; its quality log is loaded in main()
 
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
         ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".json": "application/json",
@@ -339,29 +347,76 @@ def norm_dart(t):
     return out
 
 
-def board_state():
-    now = time.monotonic()
-    with LOCK:
-        if BOARD_CACHE["data"] is not None and now - BOARD_CACHE["t"] < 0.2:
-            return BOARD_CACHE["data"]
-    url = bm_url("/api/state")
+def state_from_raw(st):
+    """board manager state (GET /api/state or a "state" event) -> normalised playroom state"""
+    return {
+        "ok": True,
+        "connected": bool(st.get("connected", True)),
+        "running": bool(st.get("running", True)),
+        # "Takeout in progress" / "takeoutInProgress" -> "takeoutinprogress"
+        "status": str(st.get("status", "")).replace(" ", "").lower(),
+        "event": str(st.get("event", "")).replace(" ", "").lower(),
+        "throws": [norm_dart(t) for t in (st.get("throws") or []) if isinstance(t, dict)],
+    }
+
+
+def fetch_state():
     try:
-        with urllib.request.urlopen(url, timeout=1.5) as r:
-            st = json.loads(r.read() or b"{}")
-        data = {
-            "ok": True,
-            "connected": bool(st.get("connected", True)),
-            "running": bool(st.get("running", True)),
-            # "Takeout in progress" / "takeoutInProgress" -> "takeoutinprogress"
-            "status": str(st.get("status", "")).replace(" ", "").lower(),
-            "event": str(st.get("event", "")).replace(" ", "").lower(),
-            "throws": [norm_dart(t) for t in (st.get("throws") or []) if isinstance(t, dict)],
-        }
+        with urllib.request.urlopen(bm_url("/api/state"), timeout=1.5) as r:
+            return state_from_raw(json.loads(r.read() or b"{}"))
     except Exception as e:  # board manager not installed / not running
-        data = {"ok": False, "error": str(e)[:200], "throws": []}
-    with LOCK:
-        BOARD_CACHE.update(t=now, data=data)
-    return data
+        return {"ok": False, "error": str(e)[:200], "throws": []}
+
+
+def publish_state(data):
+    """New board state from a poll or the websocket: bump seq if it changed, wake long-polls."""
+    with BOARD_COND:
+        old = BOARD_CACHE["data"]
+        same = old is not None and all(old.get(k) == data.get(k) for k in set(old) | set(data) if k not in ("seq", "live"))
+        if not same or old.get("live") != BOARD_LIVE["on"]:
+            BOARD_CACHE["seq"] += 1
+        data = dict(data, seq=BOARD_CACHE["seq"], live=BOARD_LIVE["on"])
+        BOARD_CACHE.update(t=time.monotonic(), data=data)
+        BOARD_COND.notify_all()
+        return data
+
+
+def board_state(fresh=False):
+    """Current board state. While the websocket is live the cache is kept current by its events;
+    otherwise (or with fresh) the board manager is asked, at most every 0.2 s."""
+    with BOARD_COND:
+        d = BOARD_CACHE["data"]
+        if d is not None and not fresh and (BOARD_LIVE["on"] or time.monotonic() - BOARD_CACHE["t"] < 0.2):
+            return d
+    return publish_state(fetch_state())
+
+
+def wait_state(since, timeout=15.0):
+    """Long-poll: the state once its seq is past `since` (or after timeout). Polls if not live."""
+    deadline = time.monotonic() + timeout
+    with BOARD_COND:
+        while BOARD_LIVE["on"] and BOARD_CACHE["data"] is not None and BOARD_CACHE["data"]["seq"] <= since:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            BOARD_COND.wait(left)
+    return board_state()
+
+
+def on_board_event(text):
+    """A websocket message of the board manager: {"type": "state", "data": {…}} is all we need."""
+    try:
+        msg = json.loads(text)
+    except ValueError:
+        return
+    if isinstance(msg, dict) and msg.get("type") == "state" and isinstance(msg.get("data"), dict):
+        publish_state(state_from_raw(msg["data"]))
+
+
+def on_board_live(on):
+    with BOARD_COND:
+        BOARD_LIVE["on"] = on
+    publish_state(fetch_state())       # seed on connect (events only come on changes), poll mode on loss
 
 
 def bm_url(path):
@@ -420,6 +475,10 @@ def board_status():
             })
         cam_state = sysd.get("camState") or {}
         stats = sysd.get("stats") or {}
+        # motion flags: only Board Manager 2.1 (status/turn/vantage layout) reports them reliably
+        motion = (sysd.get("vantage") or {}).get("motion") if isinstance(status, dict) and status else None
+        motion = {k: motion[k] for k in ("isHand", "isStable") if isinstance(motion.get(k), bool)} \
+            if isinstance(motion, dict) and isinstance(motion.get("isHand"), bool) else None
         data = {
             "ok": True,
             "version": status.get("version"),
@@ -433,6 +492,8 @@ def board_status():
             "blocker": status.get("blocker") or "none",
             "online": status.get("link") == "connected",
             "cams": cams,
+            "fps": [fps.get(i) for i in range(max(len(cams), len(fps)))],
+            "motion": motion,
             "cpu": round(stats["cpuPercent"]) if isinstance(stats.get("cpuPercent"), (int, float)) else None,
         }
     except Exception as e:  # older board manager without /api/system, or not running
@@ -443,6 +504,65 @@ def board_status():
     with LOCK:
         SYSTEM_CACHE.update(t=now, data=data)
     return data
+
+
+def board_health():
+    """board_status() plus what the watch has to say (for the board panel and chip)."""
+    with LOCK:
+        extra = {"warnings": WATCH.warnings(time.monotonic()), "fixes": list(WATCH.fixes)}
+    return dict(board_status(), **extra)
+
+
+def game_running():
+    """A playroom game is open in some tab (its host saves it every few seconds)."""
+    act = read_json(ACTIVE, None)
+    return isinstance(act, dict) and time.time() * 1000 - float(act.get("beat") or 0) < 30000
+
+
+def redetect():
+    """Stop the detection and start it again (what clears a board that keeps seeing a hand)."""
+    ok, err = board_command("stop")
+    if not ok:
+        return ok, err
+    for _ in range(10):                                  # a start before the stop is through may get lost
+        time.sleep(0.5)
+        s = fetch_state()
+        if s.get("ok") and (s.get("running") is False or s.get("status") == "stopped"):
+            break
+    return board_command("start")
+
+
+def board_watch_loop():
+    """Look at the board every 2 s (10 s while the board manager is away) and fix what is stuck."""
+    while True:
+        try:
+            autofix = load_config().get("BOARD_AUTO_FIX", "1") not in ("0", "no", "false", "off")
+            st, info = board_state(), board_status()
+            info = dict(info, cams=[{"fps": f} for f in info.get("fps") or []])
+            with LOCK:
+                acts = WATCH.step(time.monotonic(), st, info, game_running(), autofix)
+            for a in acts:
+                ok, _ = board_command("reset") if a == "reset" else redetect()
+                print(f"board watch: {'stuck takeout -> reset' if a == 'reset' else 'hand seen for a minute -> detection restarted'}"
+                      f"{'' if ok else ' (failed)'}", flush=True)
+                with LOCK:
+                    WATCH.done(a, ok, time.time())
+                    SYSTEM_CACHE["data"] = None
+                board_state(fresh=True)
+            pause = 2 if st.get("ok") else 10
+        except Exception as e:  # noqa: BLE001 - never let the watch die
+            print("board watch error:", e, flush=True)
+            pause = 10
+        time.sleep(pause)
+
+
+def save_quality():
+    with LOCK:
+        data = WATCH.quality.to_json()
+    try:
+        write_json(QUALITY, data)
+    except OSError:
+        pass
 
 
 def board_image():
@@ -537,13 +657,15 @@ class Handler(BaseHTTPRequestHandler):
             with open(path, "rb") as f:
                 return self.send(200, f.read(), "audio/wav")
         if what == "board" and len(parts) > 2 and parts[2] == "status":
-            return self.send(200, board_status())
+            return self.send(200, board_health())
         if what == "board" and len(parts) > 2 and parts[2] == "image":
             img, ctype = board_image()
             if img is None:
                 return self.send(503, {"error": "no camera picture"})
             return self.send(200, img, ctype)
         if what == "board":
+            if re.fullmatch(r"\d{1,12}", q.get("since", "")):
+                return self.send(200, wait_state(int(q["since"])))
             return self.send(200, board_state())
         return self.send(404, {"error": "not found"})
 
@@ -609,11 +731,26 @@ class Handler(BaseHTTPRequestHandler):
                         "index": data.get("index")}
                 INPUT["items"] = (INPUT["items"] + [item])[-50:]
             return self.send(200, {"ok": True})
-        if what == "board" and sub in BOARD_COMMANDS:
-            ok, err = board_command(sub)
+        if what == "board" and sub == "quality":
+            try:
+                darts, corrected = int(data.get("darts")), int(data.get("corrected"))
+            except (TypeError, ValueError):
+                return self.send(400, {"error": "darts and corrected required"})
+            if not 0 <= corrected <= darts <= 10:
+                return self.send(400, {"error": "out of range"})
+            with LOCK:
+                WATCH.quality.add(darts, corrected)
+            save_quality()
+            return self.send(200, {"ok": True})
+        if what == "board" and (sub in BOARD_COMMANDS or sub == "redetect"):
+            ok, err = redetect() if sub == "redetect" else board_command(sub)
             with LOCK:
                 SYSTEM_CACHE["data"] = None
-                BOARD_CACHE["data"] = None
+                if ok and sub == "calibrate":                # a new calibration: old corrections say nothing
+                    WATCH.quality.clear()
+            if ok and sub == "calibrate":
+                save_quality()
+            board_state(fresh=True)
             return self.send(200 if ok else 502, {"ok": ok, "error": err})
         return self.send(404, {"error": "not found"})
 
@@ -675,6 +812,9 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     os.makedirs(DATA, exist_ok=True)
+    WATCH.quality = DetectionQuality.from_json(read_json(QUALITY, None))
+    EventStream(lambda: ws_url(bm_url("")), on_board_event, on_board_live).start()
+    threading.Thread(target=board_watch_loop, name="board-watch", daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print(f"dartbox-playroom listening on :{PORT}, data in {DATA}", flush=True)
     srv.serve_forever()

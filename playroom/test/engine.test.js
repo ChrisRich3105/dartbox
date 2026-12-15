@@ -12,6 +12,8 @@ import { openPlace } from '../js/engine.js';
 import { avgOf, pHit, assess, estimate, weighted, levelOf, improvement, progress, DAY } from '../js/skill.js';
 import { nextDrill, rateDrill, bobsExpected, prefsOf } from '../js/trainer.js';
 import { SkillCheck } from '../js/training.js';
+import { aimMap, aimAdvice } from '../js/aim.js';
+import { ppd } from '../js/skill.js';
 
 const P = (...names) => names.map((n, i) => ({ id: 'p' + i, name: n }));
 const results = [];
@@ -735,6 +737,20 @@ export function run() {
     const sc = new SkillCheck({}, P('A'));
     throwAll(sc, 'T20 T20 T20 |' + ' | '.repeat(9) + 'D20 D20 D20 |' + ' | '.repeat(7) + 'D20');
     eq('skill check: parts, scores, early finish', [sc.s.ps[0].p1points, sc.s.ps[0].p2hits, sc.s.ps[0].p3hits, sc.s.ps[0].p3darts, sc.s.visitClosed, sc.g.score[0]], [180, 3, 1, 1, true, 180 + 120 + 60]);
+  }
+
+  // ---------------- where to aim (aim map)
+  {
+    const near = (a, b, tol) => Math.abs(a - b) <= tol;
+    eq('aim: tight spread -> T20', [aimAdvice(7.5).best.key, aimAdvice(7.5).stay], ['T20', true]);
+    eq('aim: club spread -> T19', [aimAdvice(22).best.key, aimAdvice(22).stay], ['T19', false]);
+    const wide = aimAdvice(70).best;
+    eq('aim: wide spread -> towards the bull, left of it', Math.hypot(wide.x, wide.y) < 60 && wide.x < 0, true);
+    eq('aim: T20 points agree with the skill model', [7.5, 15, 40, 100].every((sg) => near(aimMap(sg).ppdAt('T20'), ppd('T20', sg), 0.05 * ppd('T20', sg))), true);
+    eq('aim: best is never worse than T20', [5, 10, 30, 150].every((sg) => aimAdvice(sg).best.ppd >= aimAdvice(sg).t20 - 1e-9), true);
+    eq('aim: same map from the cache', aimMap(30) === aimMap(30.01), true);
+    const svg = boardSVG({ overlay: { href: 'data:image/png;base64,AA', half: 173, marks: [{ x: 1, y: 2, kind: 'best' }, { x: 0, y: -103, kind: 'ref' }] } });
+    eq('aim: board overlay drawn', [svg.includes('<image href="data:image/png;base64,AA"'), svg.includes('b-best'), svg.includes('b-ref')], [true, true, true]);
   }
 
   const failed = results.filter((r) => !r.ok);

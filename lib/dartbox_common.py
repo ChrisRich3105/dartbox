@@ -30,6 +30,7 @@ DEFAULTS = {
     "RETRY_TIMEOUT": "45",
     "AUTODARTS_URL": "https://play.autodarts.io",
     "BOARD_MANAGER_URL": "http://localhost:3180",
+    "BOARD_AUTO_FIX": "1",
     "PLAYROOM_URL": "http://localhost:8081/",
     "KIOSK_START": "autodarts",
     "POWER_BUTTON_ENABLED": "1",
