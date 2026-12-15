@@ -5,6 +5,16 @@ All notable changes. The section of a version is used as its GitHub release note
 
 Format: `## vX.Y.Z – YYYY-MM-DD`, newest first.
 
+## v1.15.0 – 2026-12-15
+
+The game now runs on the box – and your results go into a spreadsheet.
+
+- **The box runs the game:** the score, the board, the computer opponents and saving the result now happen on the box itself, not in a browser tab. Every screen – the box's monitor, phones, laptops – shows the same game and can enter darts, correct or undo. A phone that goes to sleep, a closed tab or two phones at once no longer stop a game, and darts count even when no screen is open. A game survives a reboot or an update. The remote keypad is now simply the game page on your phone.
+- **Sounds where you want them:** new setting ⚙ Settings → Sound → *Game sounds on this screen*. *Automatic* plays a game's sounds and caller on the box's screen, and on a phone only when it started the game and the box's screen is off – a room full of phones stays quiet. *Always* and *Never* set it per device. Celebrations still show on every screen.
+- **Download as a spreadsheet:** on the statistics page, *Games of …* or *All games* downloads a CSV file for Excel, Numbers or LibreOffice – one row per player and game with date, result, place, legs, average, first 9, checkout %, highest checkout, best leg, 180s and more. Tournaments download their matches and final places. German files use `;` and decimal commas, so German Excel opens them in columns straight away.
+- Fixed: the first board dart right after starting a game (or a rematch) was sometimes not counted.
+- The update installs Node.js for the game service. Without it, the screen that starts a game runs it as before.
+
 ## v1.14.0 – 2026-12-15
 
 Tournaments, and a screen that keeps the room up to date.

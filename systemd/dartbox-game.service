@@ -1,0 +1,16 @@
+[Unit]
+Description=Dartbox game service (runs playroom games on the box, 127.0.0.1:8082)
+After=network.target dartbox-playroom.service
+# a version without the game code (after a rollback) must not restart it forever
+StartLimitIntervalSec=120
+StartLimitBurst=10
+
+[Service]
+ExecStart=/usr/local/bin/dartbox-game
+Restart=always
+RestartSec=3
+# needs nothing but localhost: no root, its own throwaway user
+DynamicUser=yes
+
+[Install]
+WantedBy=multi-user.target

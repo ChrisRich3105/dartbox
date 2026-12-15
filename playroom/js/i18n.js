@@ -458,4 +458,16 @@ const DE = {
   'Tap the screen or throw a dart to play': 'Zum Spielen auf den Bildschirm tippen oder einen Dart werfen',
   'Latest results': 'Letzte Ergebnisse', 'House records': 'Hausrekorde', 'Today at the board': 'Heute am Board', '{n} days in a row': '{n} Tage in Folge',
   'Today: {n} darts from {p} players': 'Heute: {n} Darts von {p} Spielern', 'Today: {n} darts from 1 player': 'Heute: {n} Darts von 1 Spieler',
+  // game on the box, CSV export
+  'The box did not start the game – try again': 'Die Box hat das Spiel nicht gestartet – bitte noch einmal versuchen',
+  'The box runs the game again': 'Die Box führt das Spiel wieder', "The box's game service is restarting …": 'Der Spieldienst der Box startet neu …',
+  '{game} is running': '{game} läuft', '{game} is over – the result is open': '{game} ist vorbei – das Ergebnis ist noch offen',
+  'Game sounds on this screen': 'Spielsounds auf diesem Bildschirm', 'Always': 'Immer', 'Never': 'Nie',
+  "Automatic: the box's own screen plays the sounds and the caller of a game, a phone only when it started the game and the box's screen is off – so a room full of phones stays quiet.": 'Automatisch: Der Bildschirm der Box spielt die Sounds und den Caller eines Spiels, ein Handy nur, wenn es das Spiel gestartet hat und der Bildschirm der Box aus ist – so bleibt ein Raum voller Handys still.',
+  'Download as a spreadsheet': 'Als Tabelle herunterladen',
+  'A CSV file for Excel, Numbers or LibreOffice: one row per player and game, with the date, the result and the numbers.': 'Eine CSV-Datei für Excel, Numbers oder LibreOffice: eine Zeile pro Spieler und Spiel, mit Datum, Ergebnis und Zahlen.',
+  'Games of {name}': 'Spiele von {name}', 'All games': 'Alle Spiele', 'all': 'alle', 'Download (CSV)': 'Herunterladen (CSV)',
+  'Date': 'Datum', 'Time': 'Uhrzeit', 'Kind': 'Art', 'Opponents': 'Gegner', 'Result': 'Ergebnis', 'Place': 'Platz', 'Average': 'Average',
+  'First 9': 'First 9', 'Best leg': 'Bestes Leg', 'Stage': 'Runde', 'Player 1': 'Spieler 1', 'Player 2': 'Spieler 2', 'Winner': 'Sieger',
+  'won': 'gewonnen', 'lost': 'verloren', 'not finished': 'nicht beendet',
 };

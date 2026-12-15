@@ -18,6 +18,7 @@ import { aimMap, aimAdvice } from '../js/aim.js';
 import { ppd } from '../js/skill.js';
 import { seedOrder, groupsOf, roundRobin, tournamentState, formatOk, playable } from '../js/tournament.js';
 import { idleSlides } from '../js/idle.js';
+import { field, csvText, csvFormat, gameRows, GAME_COLUMNS, tournamentRows } from '../js/csv.js';
 
 const P = (...names) => names.map((n, i) => ({ id: 'p' + i, name: n }));
 const results = [];
@@ -933,6 +934,32 @@ export function run() {
     eq('idle: house records', S[2].items.filter((r) => r.id === 'visit').map((r) => [r.name, r.v]), [['Ben', 180]]);
     eq('idle: today', S[3].items.map((r) => [r.name, r.today]), [['Anna', 80], ['Ben', 40]]);
     eq('idle: nothing yet – the clock only', idleSlides({ history: [], players: [], now }).map((x) => x.kind), ['clock']);
+  }
+
+  // ---------------- CSV export
+  {
+    const de = csvFormat('de'), en = csvFormat('en');
+    eq('csv: fields', [field(91.567, de), field(91.5, en), field('Anna; Ben', de), field('say "hi"', en), field('=cmd', en), field(null, en)],
+      ['91,57', '91.5', '"Anna; Ben"', '"say ""hi"""', "'=cmd", '']);
+    eq('csv: text with BOM and CRLF', csvText([['a', 'b'], [1, 2.5]], de), '﻿a;b\r\n1;2,5\r\n');
+    const ts = new Date(2026, 11, 15, 20, 5).getTime() / 1000;
+    const H = [
+      { ts, type: 'x01', stype: 'x01', title: 'X01', cfg: { tournament: { id: 't1', match: 'k0-0' }, sets: 1 }, winner: 'a',
+        players: [{ id: 'a', name: 'Anna' }, { id: 'b', name: 'Ben' }], score: { a: { legs: 3, sets: 0 }, b: { legs: 1, sets: 0 } },
+        stats: { a: { darts: 60, avg: 75.15, first9: 80, coPct: 50, highCo: 96, bestLeg: 15, t180: 1 }, b: { darts: 57, avg: 61 } } },
+      { ts: ts - 100, type: 'bobs27', stype: 'bobs27', title: "Bob's 27", training: true, partial: true, cfg: {}, players: [{ id: 'a', name: 'Anna' }], stats: { a: { score: 120, darts: 30 } } },
+    ];
+    const rows = gameRows(H, { tourName: (id) => (id === 't1' ? 'Cup' : '') });
+    eq('csv: one row per player, oldest first', rows.map((r) => [r[2], r[3], r[4], r[5], r[6]]),
+      [["Bob's 27", 'Training', 'Anna', '', 'not finished'], ['X01', 'Tournament: Cup', 'Anna', 'Ben', 'won'], ['X01', 'Tournament: Cup', 'Ben', 'Anna', 'lost']]);
+    const anna = rows[1];
+    eq('csv: the numbers of a game', [anna[0], anna[1], anna[8], anna[9], anna[10], anna[11], anna[13], anna[14], anna[15], anna[16], anna.length],
+      ['2026-12-15', '20:05', 3, null, 60, 75.15, 50, 96, 15, 1, GAME_COLUMNS.length]);
+    eq('csv: one player only', gameRows(H, { pid: 'b' }).length, 1);
+    const T = { id: 't1', format: 'ko', players: [{ id: 'a', name: 'Anna' }, { id: 'b', name: 'Ben' }, { id: 'c', name: 'Cem' }] };
+    const st = tournamentState(T, [{ ...H[0], id: 'h1', cfg: { tournament: { id: 't1', match: 'k0-1' } }, players: [{ id: 'b', name: 'Ben' }, { id: 'c', name: 'Cem' }], winner: 'b', score: { b: { legs: 2 }, c: { legs: 0 } } }]);
+    const tr2 = tournamentRows(T, st, { stage: (m) => m.key, history: [{ id: 'h1', ts }] });
+    eq('csv: tournament matches', tr2.matches, [['k0-1', 'Ben', 'Cem', '2–0', 'Ben', '2026-12-15 20:05'], ['k1-0', 'Anna', 'Ben', '', '', '']]);
   }
 
   const failed = results.filter((r) => !r.ok);

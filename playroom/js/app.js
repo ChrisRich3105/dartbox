@@ -21,6 +21,9 @@ import { computeLeague, lineup, stakes, monthStats, leagueMonths, nextFour, LEAG
 
 import { FORMATS, LIMITS, MAX_PLAYERS, formatOk, defaultFormat, tournamentState, playable, roundName } from './tournament.js';
 import { idleSlides, SLIDE_MS, IDLE_CHOICES } from './idle.js';
+import { Host } from './host.js';
+import { historyRecord } from './record.js';
+import { csvText, csvFormat, gameRows, GAME_COLUMNS, tournamentRows, MATCH_COLUMNS, PLACE_COLUMNS } from './csv.js';
 
 const ALL = [...GAMES, ...TRAININGS];
 const BY_ID = Object.fromEntries(ALL.map((G) => [G.id, G]));
@@ -61,90 +64,155 @@ function toast(text, kind = 'info', ms = 2200) {
 
 document.getElementById('hublink').href = `http://${location.hostname}/`;
 
-// ------------------------------------------------------------------ hosting state
-let game = null;            // Game instance hosted in this tab
+// ------------------------------------------------------------------ the running game
+// The box runs the game (dartbox-game with host.js): this screen shows a copy of it, rebuilt
+// from every revision the box publishes, and sends its input there – so darts count, bots throw
+// and results are saved while no screen is open. When that service is missing (an install
+// without it, a failed update) this tab hosts the game itself with the same Host, the way every
+// game ran before 1.15, and other screens join it as remote keypads.
+let mode = 'tab';           // 'box' | 'tab' – decided at start
+let host = null;            // the Host when this tab runs the game
+let game = null;            // the running game as this screen sees it (read it, never change it)
+let gid = null;             // its id: a new id is a new game
+let view = { rev: null, boot: null, leader: null, board: true, kiosk: false };   // the box's game as last seen
 let sel = null;             // dart slot selected for correction
 let mod = 1;                // keypad multiplier for the next number
 let lastMsgT = 0;
 let lastHistoryId = null;
-let savePending = Promise.resolve();       // the results screen waits for it to show league changes
+let savePending = Promise.resolve();       // tab host: the results screen waits for the record
 let page = 'home';
 
-function keyOf() { const s = game.s; return `${s.set}.${s.leg}.${s.visitNo}`; }
+const botTurn = () => !!(game && !game.s.matchOver && game.s.legWinner === null && game.botOf());
 
 function restoreGame(data) {
-  const G = BY_ID[data.type];
+  const G = data && BY_ID[data.type];
   if (!G) return null;
   return new G(data.cfg, [], data);
 }
 
-function hostGame(g) {
-  qualityFlush();
-  loadBests(g);
-  briefSeen = new Set(); closeBriefing();
-  game = g; sel = null; mod = 1; lastMsgT = Date.now(); lastHistoryId = null;
-  board.seen = null; board.key = null; remoteIn.since = null;
-  saveActive();
+/** start game g: on the box, or (fallback) in this tab */
+async function hostGame(g) {
+  closeBriefing();
+  sel = null; mod = 1;
+  if (mode === 'tab') {
+    remoteIn.since = null;
+    tabHost().start(g, { board: board.on, leader: TAB });
+    return;
+  }
+  game = g; gid = null;                       // shows at once; the box's copy replaces it
+  let r = null;
+  try { r = await api.send('POST', 'game/start', { game: g.toJSON(), board: board.on, client: TAB, kiosk: isKiosk }); } catch { /* no connection */ }
+  if (!r || !r.gid) {
+    toast(t('The box did not start the game – try again'), 'bad');
+    game = null;
+    if (page === 'game') location.hash = '#/';
+    return;
+  }
+  applySnapshot(r);
 }
 
-let saveTimer = null;
-function saveActive() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(async () => {
-    if (!game) return;
-    const G = game.constructor;
-    await api.send('PUT', 'active', {
-      hostId: TAB, beat: Date.now(), title: G.title, game: game.toJSON(), view: game.liveView(),
-      visit: game.s.visit, cur: game.throwerName(game.cur), visitClosed: game.s.visitClosed,
-      legWinner: game.s.legWinner, matchOver: game.s.matchOver,
-    }).catch(() => {});
-  }, 80);
-}
-setInterval(() => { if (game) saveActive(); }, 3000);   // heartbeat for remotes
-
-/** run a game action, then persist / render / save history. silent: no sounds/effects (undo, corrections) */
-function act(fn, { silent = false } = {}) {
-  if (!game) return false;
-  game.events = [];
-  const r = fn();
-  const s = game.s;
-  qualityTrack();
-  const shown = silent ? false : handleEvents(game.events);
-  game.events = [];
-  if (!silent) announceBests(shown);
-  if (s.msg && s.msg.t > lastMsgT) { lastMsgT = s.msg.t; if (!shown) toast(tr(s.msg.text), s.msg.kind); }
-  if (s.matchOver && !s.saved) { s.saved = true; savePending = saveHistory(false); }
-  saveActive();
-  if (page === 'game') renderGame();
-  scheduleBot();
+/** a screen's input: {action: 'dart' | 'next' | 'undo' | 'correct' | 'playon' | 'stopplayon' | 'end' | 'close' | 'board', …} */
+async function send(a) {
+  let r = null;
+  if (mode === 'tab') {
+    if (!host) return { ok: false };
+    r = await host.action(a);
+  } else {
+    try { r = await api.send('POST', 'game/action', { ...a, client: TAB, kiosk: isKiosk, since: view.rev }); } catch { /* no connection */ }
+    if (!r || typeof r.rev !== 'number') { toast(t('No connection to the box'), 'bad'); return { ok: false }; }
+    applySnapshot(r);
+  }
+  if (r.error === 'bot' && game) toast(t('{name} is throwing', { name: game.throwerName() }));
   return r;
 }
 
-// ------------------------------------------------------------------ computer players
-// The hosting tab throws for bots: a dart about every second, then Next. After an undo the
-// bots wait a moment, so you can undo further back into your own visit.
-const BOT_DART_MS = 950, BOT_NEXT_MS = 1600, BOT_LEG_MS = 3200, BOT_UNDO_PAUSE_MS = 4000;
-let botTimer = null, botPauseUntil = 0, botKey = '';
-const botTurn = () => !!(game && !game.s.matchOver && game.s.legWinner === null && game.botOf());
-
-function scheduleBot() {
-  if (!game || page !== 'game' || game.s.matchOver) { clearTimeout(botTimer); botTimer = null; botKey = ''; return; }
-  const s = game.s, wait = Math.max(0, botPauseUntil - Date.now());
-  // same situation as the step already waiting (just a re-render): leave it alone
-  const key = `${keyOf()}|${s.visit.length}|${s.visitClosed}|${s.legWinner}|${botPauseUntil}`;
-  if (botTimer && key === botKey) return;
-  clearTimeout(botTimer); botTimer = null; botKey = key;
-  let ms = 0, step = null;
-  if (s.legWinner !== null) {
-    // a leg a bot finished: carry on by itself (after a human's leg, the human presses Next)
-    const last = s.lastDart && game.people[s.lastDart.i];
-    if (last && last.bot) { ms = BOT_LEG_MS; step = () => game.next(); }
-  } else if (game.botOf()) {
-    if (s.visitClosed || (s.visit.length && game.botStop())) { ms = BOT_NEXT_MS; step = () => game.next(); }
-    else { ms = s.visit.length ? BOT_DART_MS : BOT_DART_MS + 500; step = () => game.dart(botDart(game, game.botOf())); }
-  }
-  if (step) botTimer = setTimeout(() => { botTimer = null; botKey = ''; act(step); }, ms + wait);
+function tabHost() {
+  if (host) return host;
+  host = new Host({
+    hostId: TAB, send: (m, p, b) => api.send(m, p, b), restore: restoreGame,
+    later: (fn, ms) => setTimeout(fn, ms), cancel: (h) => clearTimeout(h), now: () => Date.now(),
+    botsAllowed: () => page === 'game',                  // bots only play while the game page is open
+    onChange: ({ events, silent }) => {
+      const fresh = host.gid !== gid;
+      game = host.game; gid = host.gid; lastHistoryId = host.hid; savePending = host.saving;
+      if (fresh) newGame();
+      showChange(fresh ? [] : [{ events, silent }]);
+    },
+  });
+  setInterval(() => { if (host.game) host.saveNow(); }, 3000);     // heartbeat for remote keypads
+  return host;
 }
+
+/** a revision of the box's game (from a long-poll or an action's answer) */
+function applySnapshot(sn, { boot = false } = {}) {
+  if (!sn || typeof sn.rev !== 'number') return;
+  const restarted = sn.boot !== view.boot;
+  if (!restarted && view.rev !== null && sn.rev <= view.rev) return;          // seen already
+  const catchUp = !restarted && view.rev !== null && Array.isArray(sn.events) ? sn.events : [];
+  view = { rev: sn.rev, boot: sn.boot, leader: sn.leader || null, board: sn.board !== false, kiosk: !!sn.kiosk };
+  const fresh = (sn.gid || null) !== gid;
+  game = sn.game ? restoreGame(sn.game) : null;
+  gid = sn.gid || null;
+  lastHistoryId = sn.hid || null;
+  if (fresh) newGame({ boot });
+  showChange(fresh ? [] : catchUp);
+}
+
+/** the box's game, as it changes (long-poll) */
+let serviceDown = false;
+async function pollGame() {
+  let wait = 0;
+  try {
+    const r = await fetch(`/api/game?client=${TAB}&kiosk=${isKiosk ? 1 : 0}${view.rev !== null ? '&since=' + view.rev : ''}`, { cache: 'no-store' });
+    if (r.ok) {
+      if (serviceDown) { serviceDown = false; toast(t('The box runs the game again'), 'info'); }
+      applySnapshot(await r.json());
+    } else {
+      wait = 3000;
+      if (!serviceDown && game) toast(t('The box\'s game service is restarting …'), 'bad', 4000);
+      serviceDown = true;
+    }
+  } catch { wait = 2000; }
+  setTimeout(pollGame, wait);
+}
+
+/** a different game (or none) from now on */
+function newGame({ boot = false } = {}) {
+  briefSeen = new Set(); closeBriefing();
+  sel = null; mod = 1;
+  lastMsgT = game && game.s.msg ? game.s.msg.t : 0;
+  if (game) loadBests(game, gid);
+  // the box's screen follows a game started on a phone
+  if (mode === 'box' && isKiosk && game && !game.s.matchOver && page !== 'game' && (!boot || !location.hash || location.hash === '#/')) {
+    stopIdle();
+    location.hash = '#/game';
+  }
+}
+
+/** after a change: sounds, effects and the caller for what happened, then the screen */
+function showChange(entries) {
+  const loud = entries.filter((e) => !e.silent);
+  const shown = loud.length ? handleEvents(loud.flatMap((e) => e.events || [])) : false;
+  if (loud.length) announceBests(shown);
+  const s = game && game.s;
+  if (s && s.msg && s.msg.t > lastMsgT) { lastMsgT = s.msg.t; if (!shown) toast(tr(s.msg.text), s.msg.kind); }
+  if (page === 'game') renderGame();
+}
+
+/**
+ * Sounds and the caller of a game play on the screen that hosts it (fallback), or – when the box
+ * runs it – on the box's own screen, and on the phone that started it while the box's screen is off.
+ * Effects show everywhere. The setting "Game sounds on this screen" overrides it.
+ */
+function soundHere() {
+  const pref = getSettings().gameSound;
+  if (pref === 'on') return true;
+  if (pref === 'off') return false;
+  if (mode === 'tab') return !!(host && host.game);
+  return isKiosk || (view.leader === TAB && !view.kiosk);
+}
+const sfx = (...a) => { if (soundHere()) play(...a); };
+const say = (...a) => { if (soundHere()) call(...a); };
 
 // ------------------------------------------------------------------ events -> sounds, effects, caller
 const PRIORITY = ['match', 'place', 'leg', 'bulloff', 'checkout', '180', 'shanghai', 'whitehorse', 'killer', 'gotcha', 'out',
@@ -154,53 +222,53 @@ const PRIORITY = ['match', 'place', 'leg', 'bulloff', 'checkout', '180', 'shangh
 function handleEvents(evts) {
   if (!evts.length || !game) return false;
   const G = game.constructor, nm = (i) => game.name(i), x01 = G.stype === 'x01';
-  for (const e of evts) if (e.type === 'dart') play('dart', e.d);
+  for (const e of evts) if (e.type === 'dart') sfx('dart', e.d);
   const top = PRIORITY.map((t) => evts.find((e) => e.type === t)).find(Boolean);
   let shown = false;
   if (top) {
     switch (top.type) {
       case 'match':
-        play('match');
+        sfx('match');
         shown = celebrate(G.training ? t('Session complete') : t(game.teamMode ? '{name} win!' : '{name} wins!', { name: nm(top.i) }), 'win', { confetti: !G.training, sub: tr(G.title), ms: 2800 });
-        call(callerParts('match', nm(top.i), x01, !!G.training));
+        say(callerParts('match', nm(top.i), x01, !!G.training));
         break;
       case 'place':
-        play('leg');
+        sfx('leg');
         shown = celebrate(t('{name} – place {n}', { name: nm(top.i), n: top.place }), 'win', { ms: 2400 });
         break;
       case 'leg':
-        play('leg');
+        sfx('leg');
         shown = celebrate(t(game.teamMode ? '{name} win the leg' : '{name} wins the leg', { name: nm(top.i) }), 'win', { ms: 2200 });
-        call(callerParts('leg', nm(top.i), x01));
+        say(callerParts('leg', nm(top.i), x01));
         break;
       case 'bulloff':
-        play('leg');
+        sfx('leg');
         shown = celebrate(t('{name} throws first', { name: nm(top.i) }), 'good', { sub: t('Bull-off'), ms: 2000 });
-        call(callerParts('bulloff', nm(top.i)));
+        say(callerParts('bulloff', nm(top.i)));
         break;
-      case 'checkout': play('checkout'); shown = celebrate(t('Checkout {n}', { n: top.value }), 'great'); call(callerParts('checkout')); break;
-      case '180': play('oneEighty'); shown = celebrate('180', 'great', { confetti: true, sub: t('ONE HUNDRED AND EIGHTY') }); call(callerParts('oneEighty')); break;
-      case 'shanghai': play('special'); shown = celebrate('Shanghai!', 'great', { confetti: true }); call(callerParts('shanghai')); break;
-      case 'whitehorse': play('special'); shown = celebrate(t('White horse'), 'great', { sub: t('9 marks') }); call(callerParts('whitehorse')); break;
-      case 'killer': play('special'); shown = celebrate(t('{name} is a killer', { name: nm(top.i) }), 'great'); call(callerParts('killer', nm(top.i))); break;
-      case 'gotcha': play('special'); shown = celebrate('Gotcha!', 'great', { sub: t('{name} back to zero', { name: nm(top.victim) }) }); break;
-      case 'out': play('out'); shown = celebrate(t('{name} is out', { name: nm(top.i) }), 'bad', { ms: 1500 }); call(callerParts('out', nm(top.i))); break;
-      case 'bust': play('bust'); shown = celebrate(t('Bust'), 'bad', { ms: 1300 }); call(callerParts('bust')); break;
-      case 'halved': play('fail'); shown = celebrate(t('Halved!'), 'bad', { ms: 1300 }); break;
-      case 'fail': play('fail'); break;
-      case 'marks': play('big'); shown = celebrate(t('{n} marks', { n: top.marks }), 'good', { ms: 1300 }); break;
+      case 'checkout': sfx('checkout'); shown = celebrate(t('Checkout {n}', { n: top.value }), 'great'); say(callerParts('checkout')); break;
+      case '180': sfx('oneEighty'); shown = celebrate('180', 'great', { confetti: true, sub: t('ONE HUNDRED AND EIGHTY') }); say(callerParts('oneEighty')); break;
+      case 'shanghai': sfx('special'); shown = celebrate('Shanghai!', 'great', { confetti: true }); say(callerParts('shanghai')); break;
+      case 'whitehorse': sfx('special'); shown = celebrate(t('White horse'), 'great', { sub: t('9 marks') }); say(callerParts('whitehorse')); break;
+      case 'killer': sfx('special'); shown = celebrate(t('{name} is a killer', { name: nm(top.i) }), 'great'); say(callerParts('killer', nm(top.i))); break;
+      case 'gotcha': sfx('special'); shown = celebrate('Gotcha!', 'great', { sub: t('{name} back to zero', { name: nm(top.victim) }) }); break;
+      case 'out': sfx('out'); shown = celebrate(t('{name} is out', { name: nm(top.i) }), 'bad', { ms: 1500 }); say(callerParts('out', nm(top.i))); break;
+      case 'bust': sfx('bust'); shown = celebrate(t('Bust'), 'bad', { ms: 1300 }); say(callerParts('bust')); break;
+      case 'halved': sfx('fail'); shown = celebrate(t('Halved!'), 'bad', { ms: 1300 }); break;
+      case 'fail': sfx('fail'); break;
+      case 'marks': sfx('big'); shown = celebrate(t('{n} marks', { n: top.marks }), 'good', { ms: 1300 }); break;
       case 'score':
-        if (top.points >= 100) { play('big'); shown = celebrate(String(top.points), 'good', { ms: 1300, sub: top.points >= 140 ? t('TON FORTY PLUS') : t('TON PLUS') }); }
-        call(callerParts('score', top.points));
+        if (top.points >= 100) { sfx('big'); shown = celebrate(String(top.points), 'good', { ms: 1300, sub: top.points >= 140 ? t('TON FORTY PLUS') : t('TON PLUS') }); }
+        say(callerParts('score', top.points));
         break;
-      case 'hit': play('hit'); break;
+      case 'hit': sfx('hit'); break;
       default: break;
     }
   }
   const turn = evts.filter((e) => e.type === 'turn').pop();
   if (turn && turn.call) {
     const m = /, you require (\d+)$/.exec(turn.call);       // engine says "Name, you require N"
-    if (m) call(callerParts('require', turn.who || nm(turn.i), +m[1]), { interrupt: false });
+    if (m) say(callerParts('require', turn.who || nm(turn.i), +m[1]), { interrupt: false });
   }
   return shown;
 }
@@ -208,19 +276,19 @@ function handleEvents(evts) {
 // ------------------------------------------------------------------ personal bests (records.js)
 // The bests of every person before this game; a live record they beat (highest visit, checkout,
 // best 501 leg) is celebrated once per game, the rest show on the results screen.
-const pb = { game: null, base: {}, shown: {} };
-async function loadBests(g) {
-  pb.game = g; pb.base = {}; pb.shown = {};
+const pb = { gid: null, base: {}, shown: {} };
+async function loadBests(g, id) {
+  pb.gid = id; pb.base = {}; pb.shown = {};
   await Promise.all(g.people.filter((p) => !p.bot).map(async (p) => {
     let h = [];
     try { h = await api.get('history?player=' + encodeURIComponent(p.id)); } catch { /* offline */ }
-    if (pb.game === g) pb.base[p.id] = personalBests(h, p.id);
+    if (pb.gid === id) pb.base[p.id] = personalBests(h, p.id);
   }));
 }
 
 /** new bests of this game per person: [{name, pid, id, v, prev}] (only = 'live' while it runs) */
 function gameBests(only) {
-  if (!game || pb.game !== game) return [];
+  if (!game || !gid || pb.gid !== gid) return [];
   const out = [];
   game.people.forEach((p, k) => {
     if (p.bot || !pb.base[p.id]) return;
@@ -240,9 +308,9 @@ function announceBests(shownAlready) {
   if (!fresh.length) return;
   const b = fresh[0];
   setTimeout(() => {
-    play('special');
+    sfx('special');
     celebrate(t('Personal best!'), 'great', { confetti: true, sub: `${b.name} · ${t(RECORD_BY_ID[b.id].label)}: ${b.v}`, ms: 2600 });
-    call(callerParts('pb', b.name), { interrupt: false });
+    say(callerParts('pb', b.name), { interrupt: false });
   }, shownAlready ? 2300 : 300);
 }
 
@@ -254,54 +322,24 @@ function bestsBox() {
     `<li><b>${esc(b.name)}</b> – ${esc(t(RECORD_BY_ID[b.id].label))}: <b>${fmtRecord(b.id, b.v)}</b> <span class="mut">(${t('before: {v}', { v: fmtRecord(b.id, b.prev) })})</span></li>`).join('')}</ul></div>`;
 }
 
-/** the history record of game g (see the server's /api/history) */
-function historyRecord(g, partial) {
-  const G = g.constructor, s = g.s;
-  // players are always the people (the server filters history by them); teams add who played with whom
-  const people = g.people.map((p) => ({ id: p.id, name: p.name }));
-  const won = s.winner !== null && s.winner !== undefined;
-  const ids = (i) => (g.teamMode ? s.players[i].members.map((k) => people[k].id) : [s.players[i].id]);
-  return {
-    type: G.id, stype: G.stype, title: G.title, training: !!G.training, partial, cfg: g.cfg,
-    ...(g.cfg.league ? { league: true } : {}),
-    players: people,
-    winner: won && !g.teamMode ? s.players[s.winner].id : null,
-    ranking: (s.ranking || []).flatMap(ids),
-    // finishing place per person (team mates share their team's); players still undecided are left out
-    ...(s.places ? { places: Object.fromEntries(s.places.flatMap((pl, i) => (pl === null ? [] : ids(i).map((pid) => [pid, pl])))) } : {}),
-    stats: Object.fromEntries(people.map((p, k) => [p.id, g.summary(k)])),
-    hist: Object.fromEntries(people.map((p, k) => [p.id, (s.hist && s.hist[k]) || {}])),
-    pos: Object.fromEntries(people.map((p, k) => [p.id, (s.pos && s.pos[k]) || []])),
-    // legs and sets won (a tournament shows "3–1")
-    ...(g.teamMode || G.training ? {} : { score: Object.fromEntries(s.players.map((p, i) => [p.id, { legs: s.legsWon[i], sets: s.setsWon[i] }])) }),
-    ...(g.teamMode ? { teams: s.players.map((_, i) => ids(i)), winners: won ? ids(s.winner) : [] } : {}),
-  };
-}
-
-async function saveHistory(partial) {
-  const rec = historyRecord(game, partial);
-  if (lastHistoryId) { await api.send('DELETE', 'history/' + lastHistoryId); lastHistoryId = null; }
-  const r = await api.send('POST', 'history', rec);
-  lastHistoryId = r.id || null;
-}
-
 function inputDart(d) {
   closeBriefing();
-  if (sel !== null) { const i = sel; sel = null; correctDart(i, d); }
+  if (sel !== null) { const i = sel; sel = null; send({ action: 'correct', index: i, dart: d }); }
   else if (botTurn()) toast(t('{name} is throwing', { name: game.throwerName() }));
-  else act(() => game.dart(d));
+  else send({ action: 'dart', dart: d });
 }
-function undoAction() { sel = null; botPauseUntil = Date.now() + BOT_UNDO_PAUSE_MS; act(() => game.undo(), { silent: true }); }
+function undoAction() { sel = null; send({ action: 'undo' }); }
+function nextAction() { sel = null; if (botTurn()) toast(t('{name} is throwing', { name: game.throwerName() })); else send({ action: 'next' }); }
 
 // ------------------------------------------------------------------ Autodarts board input
-const board = { on: store.get('board', true), seen: null, key: null, st: null, seq: null, health: null, takeoutSince: 0, gap: false };
+const board = { on: store.get('board', true), st: null, seq: null, health: null, takeoutSince: 0 };
 const TAKEOUT_STUCK_MS = 20000;
 const isTakeout = (st) => !!(st && st.status && st.status.startsWith('takeout'));
 const takeoutStuck = () => board.takeoutSince > 0 && Date.now() - board.takeoutSince > TAKEOUT_STUCK_MS;
 
 function boardChip() {
   const c = document.getElementById('boardchip');
-  if (!board.on) { c.className = 'chip'; c.textContent = t('Board off'); return; }
+  if (!boardCounts()) { c.className = 'chip'; c.textContent = t('Board off'); return; }
   const st = board.st, h = board.health;
   if (!st) { c.className = 'chip wait'; c.textContent = t('Board …'); return; }
   if (!st.ok) { c.className = 'chip err'; c.textContent = t('Board offline'); return; }
@@ -330,7 +368,7 @@ document.getElementById('boardchip').onclick = () => openBoardPanel();
 // The slower health check (calibration, cameras) feeds the chip even while the panel is closed.
 async function pollBoardHealth() {
   try {
-    if (board.on && !boardPanel.open) board.health = await api.get('board/status');
+    if (boardCounts() && !boardPanel.open) board.health = await api.get('board/status');
   } catch { board.health = null; } finally {
     boardChip();
     setTimeout(pollBoardHealth, 6000);
@@ -459,7 +497,7 @@ function renderBoardSheet(h) {
       <button class="ghost" data-bp="restart" ${dis(ok && !busy)}>${busy === 'restart' ? '…' : t('⟳ Restart cameras')}</button>
     </div>
     <label class="setrow"><div><b>${t('Use the board in the playroom')}</b><div class="mut">${t('Off: enter darts by hand (this device only).')}</div></div>
-      <input type="checkbox" class="switch" data-bp="toggle" ${board.on ? 'checked' : ''}></label>
+      <input type="checkbox" class="switch" data-bp="toggle" ${boardCounts() ? 'checked' : ''}></label>
     <p class="mut bp-foot"><a href="http://${location.hostname}:3180/" target="_blank" rel="noopener">${t('Open the full board manager')} ↗</a></p>`;
   sheet.querySelectorAll('[data-bp]').forEach((b) => {
     const a = b.dataset.bp;
@@ -491,18 +529,25 @@ async function boardAction(a) {
   refreshBoardPanel();
 }
 
+/** do board darts count? For a running game on the box that is the game's switch, otherwise this device's */
+const boardCounts = () => (mode === 'box' && game ? view.board : board.on);
+
 function setBoardOn(on) {
-  board.on = on; board.seen = null; board.st = null;
-  store.set('board', board.on); boardChip();
+  board.on = on; board.st = null;
+  store.set('board', board.on);
+  if (game) send({ action: 'board', on });                  // the running game follows (on the box: for every screen)
+  boardChip();
   toast(board.on ? t('Automatic detection on') : t('Automatic detection off – enter darts manually'), 'info');
 }
 
 // While the box has a live connection to the board manager (its websocket), /api/board?since=N
-// answers the moment something changes, so a dart shows at once; otherwise it is polled.
+// answers the moment something changes, so a dart shows at once; otherwise it is polled. Here it
+// feeds the board chip and the idle screen – and the game when this tab hosts it (the box reads
+// the board itself).
 async function pollBoard() {
   let wait = 350;
   try {
-    if (!board.on) { board.seq = null; return; }
+    if (!boardCounts()) { board.seq = null; return; }
     let st;
     try {
       st = await api.get('board' + (board.seq !== null ? '?since=' + board.seq : ''));
@@ -512,71 +557,26 @@ async function pollBoard() {
     board.st = st;
     idleBoard(st);
     if (isTakeout(st)) { if (!board.takeoutSince) board.takeoutSince = Date.now(); } else board.takeoutSince = 0;
-    if (!game) { board.seen = null; return; }
-    if (!st.ok) { board.gap = true; return; }                          // keep the count: darts thrown meanwhile still count
-    const t = st.throws || [];
-    if (board.seen === null) { board.seen = t.length; board.gap = false; return; }      // ignore darts already in the board
-    if (board.gap) {
-      board.gap = false;
-      if (t.length < board.seen) { board.seen = t.length; return; }  // emptied or restarted meanwhile: just resync
-    }
-    if (t.length < board.seen) {                                      // darts pulled -> takeout finished
-      if (board.key && board.key === keyOf()) act(() => game.next());
-      board.key = null;
-      board.seen = t.length;
-    }
-    while (board.seen < t.length) {
-      const d = t[board.seen++];
-      if (!board.key) board.key = keyOf();
-      const at = boardPos(d);                    // where the board saw it, in mm (if it says)
-      if (game.canThrow() && !botTurn()) {
-        qualityTrack();
-        const idx = game.s.visit.length;
-        if (act(() => game.dart({ n: d.n, m: d.m, ...(at ? { x: at[0], y: at[1] } : {}) }))) quality.board.add(idx);
-      }
-    }
+    if (mode === 'tab') tabHost().boardInput(st);                   // also between games: see Host.resetBoard
   } finally {
     boardChip();
     setTimeout(pollBoard, wait);
   }
 }
 
-// ------------------------------------------------------------------ detection quality
-// Which darts of the current visit came from the board, and which of them were then corrected
-// by hand. Reported per visit; many corrections make the board panel suggest calibrating.
-const quality = { key: null, board: new Set(), fixed: new Set() };
-function qualityFlush() {
-  if (quality.key && quality.board.size) {
-    api.send('POST', 'board/quality', { darts: quality.board.size, corrected: quality.fixed.size }).catch(() => {});
-  }
-  quality.key = null; quality.board.clear(); quality.fixed.clear();
-}
-/** call before and after game actions: a new visit (or the end of the game) reports the last one */
-function qualityTrack() {
-  const k = game && !game.s.matchOver ? keyOf() : null;
-  if (k !== quality.key) { qualityFlush(); quality.key = k; }
-}
-/** correct dart i of the visit; counts against the board if the board had thrown it */
-function correctDart(i, d) {
-  qualityTrack();
-  const old = game.s.visit[i];
-  const changed = !old || old.n !== d.n || old.m !== d.m;
-  if (act(() => game.correct(i, d), { silent: true }) && changed && quality.board.has(i)) quality.fixed.add(i);
-}
-
-// ------------------------------------------------------------------ phone remote: host side
+// ------------------------------------------------------------------ phone remote: host side (when this tab hosts)
 const remoteIn = { since: null };
 async function pollRemote() {
   try {
-    if (!game) return;
+    if (!host || !host.game) return;
     const r = await api.get('input?since=' + (remoteIn.since ?? 0));
     if (remoteIn.since === null) { remoteIn.since = r.seq; return; }
     for (const it of r.items) {
       remoteIn.since = Math.max(remoteIn.since, it.seq);
-      if (it.action === 'dart' && it.dart) { if (!botTurn()) act(() => game.dart(it.dart)); }
-      else if (it.action === 'correct' && it.dart) correctDart(it.index, it.dart);
-      else if (it.action === 'undo') undoAction();
-      else if (it.action === 'next') { if (!botTurn()) act(() => game.next()); }
+      if (it.action === 'dart' && it.dart) { if (!botTurn()) await host.action({ action: 'dart', dart: it.dart }); }
+      else if (it.action === 'correct' && it.dart) await host.action({ action: 'correct', index: it.index, dart: it.dart });
+      else if (it.action === 'undo') await host.action({ action: 'undo' });
+      else if (it.action === 'next') { if (!botTurn()) await host.action({ action: 'next' }); }
     }
   } catch { /* server restarting */ } finally {
     setTimeout(pollRemote, 600);
@@ -587,7 +587,7 @@ async function pollRemote() {
 function route() {
   const parts = location.hash.replace(/^#\/?/, '').split('/');
   page = parts[0] || 'home';
-  scheduleBot();                                          // bots only play while the game page is open
+  if (host) host.scheduleBot();                           // a tab host's bots only play while the game page is open
   remoteLast = ''; lastGameHTML = '';
   translateStatic();
   document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('active',
@@ -605,9 +605,11 @@ async function renderHome() {
   const fresh = active && active.hostId !== TAB && Date.now() - active.beat < 8000;
   let banner = '';
   if (game) {
-    banner = `<div class="card resume"><div class="grow">${t('{game} is running here', { game: `<b>${esc(tr(game.constructor.title))}</b>` })}<br><span class="mut">${esc(tr(game.liveView().info))}</span></div>
+    const what = { game: `<b>${esc(tr(game.constructor.title))}</b>` };
+    banner = `<div class="card resume"><div class="grow">${game.s.matchOver ? t('{game} is over – the result is open', what) : mode === 'box' ? t('{game} is running', what) : t('{game} is running here', what)}<br><span class="mut">${esc(tr(game.liveView().info))}</span></div>
       <a href="#/game"><button class="primary">${t('Back to game')}</button></a></div>`;
-  } else if (active && active.game && !active.matchOver) {
+  } else if (active && active.game && !active.matchOver && (active.hostId !== 'box' || mode === 'tab')) {
+    // a game a screen hosted (or, in a tab without the box's game service, one the box had run)
     banner = `<div class="card resume"><div class="grow"><b>${esc(tr(active.title))}</b> ${fresh ? t('is running on another screen') : t('was not finished')}<br>
       <span class="mut">${esc(tr(active.view && active.view.info))}</span></div>
       ${fresh ? `<a href="#/remote"><button class="primary">${t('Remote keypad')}</button></a>` : ''}
@@ -874,21 +876,21 @@ function bindKeypad(send) {
 function statusLine(s) {
   if (s.matchOver) return '';
   if (botTurn()) return t('{name} is throwing …', { name: game.throwerName() });
-  if (s.legWinner !== null && s.legWinner !== undefined) return board.on ? t('Leg over – pull the darts (or press Next) to start the next leg') : t('Leg over – press Next to start the next leg');
-  if (s.visitClosed) return board.on ? t('Pull the darts (or press Next)') : t('Press Next for the next player');
+  if (s.legWinner !== null && s.legWinner !== undefined) return boardCounts() ? t('Leg over – pull the darts (or press Next) to start the next leg') : t('Leg over – press Next to start the next leg');
+  if (s.visitClosed) return boardCounts() ? t('Pull the darts (or press Next)') : t('Press Next for the next player');
   return '';
 }
 
 // ------------------------------------------------------------------ game page (host)
 let lastGameHTML = '';
 async function renderGame() {
-  if (!game) {
+  if (!game && mode === 'tab') {
     let active = null;
     try { active = await api.get('active'); } catch { /* ignore */ }
     if (active && active.game && active.hostId !== TAB && Date.now() - active.beat < 8000) { location.hash = '#/remote'; return; }
     if (active && active.game && !active.matchOver) { const g = restoreGame(active.game); if (g) { hostGame(g); } }
-    if (!game) { location.hash = '#/'; return; }
   }
+  if (!game) { location.hash = '#/'; return; }
   const G = game.constructor, s = game.s, v = game.liveView();
   if (s.matchOver) { lastGameHTML = ''; renderResults(); return; }
   if (!document.getElementById('gamepage')) {
@@ -902,7 +904,7 @@ async function renderGame() {
     bindKeypad((x) => {
       if (x.dart) inputDart(x.dart);
       else if (x.undo) undoAction();
-      else if (x.next) { sel = null; if (!botTurn()) act(() => game.next()); }
+      else if (x.next) nextAction();
     });
     document.getElementById('endgame').onclick = endGame;
     document.getElementById('briefbtn').onclick = () => { const b = briefingOf(game); if (b) showBriefing(b); };
@@ -935,7 +937,6 @@ async function renderGame() {
     }
   }
   renderBoardPanel(s);
-  scheduleBot();
 }
 
 let lastBoardHTML = '';
@@ -960,16 +961,15 @@ async function endGame() {
   const G = game.constructor;
   if (game.s.playOn) {                  // playing on: stop, the places reached so far are saved
     if (!confirm(t('Stop playing on? The places decided so far are saved.'))) return;
-    act(() => game.stopPlayOn(), { silent: true });
+    send({ action: 'stopplayon' });
     return;
   }
   const thrown = game.s.ps.some((p) => p.darts > 0 || p.attempts > 0);
   if (G.training && thrown) {
     if (!confirm(t('End the training session? The darts thrown so far are saved to your statistics.'))) return;
-    await saveHistory(true);
   } else if (!confirm(t('End this game without a result?'))) return;
-  qualityFlush(); game = null;
-  await api.send('DELETE', 'active');
+  await send({ action: 'end' });       // a training session keeps its darts (see host.js)
+  game = null;
   location.hash = '#/';
 }
 
@@ -1016,11 +1016,11 @@ function renderResults() {
   };
   document.getElementById('undoLast').onclick = undoAction;
   const po = document.getElementById('playon');
-  if (po) po.onclick = () => act(() => game.playOn(), { silent: true });
+  if (po) po.onclick = () => send({ action: 'playon' });
   if (game.cfg.league) fillLeagueBox();
   if (game.cfg.trainer) fillTrainerBox();
   if (game.cfg.tournament) fillTourBox();
-  document.getElementById('home').onclick = async () => { qualityFlush(); game = null; await api.send('DELETE', 'active'); location.hash = '#/'; };
+  document.getElementById('home').onclick = async () => { await send({ action: 'close' }); game = null; location.hash = '#/'; };
 }
 
 const TRACE_LABEL = { x01: 'Points left (last leg)', cricket: 'Score (last leg)', atc: 'Targets done', killer: 'Lives',
@@ -1071,6 +1071,7 @@ let remoteTimer = null, remoteLast = '', remoteVisitLen = 0;
 async function renderRemote() {
   clearTimeout(remoteTimer);
   if (page !== 'remote') return;
+  if (mode === 'box' && game) { location.hash = '#/game'; return; }   // the box runs it: the game page is the keypad
   let a = null;
   try { a = await api.get('active'); } catch { /* ignore */ }
   if (page !== 'remote') return;
@@ -1202,10 +1203,37 @@ async function renderStats(pid) {
       <td>${fmtDate(r.ts)}</td><td><b>${esc(tr(r.title))}</b>${r.partial ? ` <span class="mut">${t('(stopped early)')}</span>` : ''}</td>
       <td class="mut">${esc(r.teams ? r.teams.map((tm) => tm.map((id) => (r.players.find((p) => p.id === id) || {}).name).join(' & ')).join(' vs ') : r.players.map((p) => p.name).join(', '))}</td>
       <td>${(r.winners ? r.winners.includes(pid) : r.winner === pid) && r.players.length > 1 ? '🏆' : ''}</td>
-      <td><button class="ghost" data-delh="${r.id}" title="${t('Delete this record')}">✕</button></td></tr>`).join('')}</table></div>` : ''}`;
+      <td><button class="ghost" data-delh="${r.id}" title="${t('Delete this record')}">✕</button></td></tr>`).join('')}</table></div>` : ''}
+    <div class="card"><h3>${t('Download as a spreadsheet')}</h3><p class="mut" style="margin-top:0">${t('A CSV file for Excel, Numbers or LibreOffice: one row per player and game, with the date, the result and the numbers.')}</p>
+      <div class="row"><button id="csvme" ${hist.length ? '' : 'disabled'}>⬇ ${t('Games of {name}', { name: esc(name) })}</button><button id="csvall">⬇ ${t('All games')}</button></div></div>`;
+  document.getElementById('csvme').onclick = () => exportGames(pid, name);
+  document.getElementById('csvall').onclick = () => exportGames(null, t('all'));
   $app.querySelectorAll('[data-delh]').forEach((b) => b.onclick = async () => {
     if (confirm(t('Delete this session from the statistics (for all its players)?'))) { await api.send('DELETE', 'history/' + b.dataset.delh); renderStats(pid); }
   });
+}
+
+// ------------------------------------------------------------------ CSV export (csv.js)
+const slug = (x) => String(x).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'dartbox';
+function downloadCSV(filename, rows) {
+  const blob = new Blob([csvText(rows, csvFormat(getLang()))], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+}
+/** the games of one player (pid) or of everyone as a CSV file */
+async function exportGames(pid, who) {
+  let hist = [], tours = [];
+  try {
+    [hist, tours] = await Promise.all([api.get(pid ? 'history?player=' + encodeURIComponent(pid) : 'history'), api.get('tournaments')]);
+  } catch { toast(t('No connection to the box'), 'bad'); return; }
+  const tn = Object.fromEntries((Array.isArray(tours) ? tours : []).map((x) => [x.id, x.name]));
+  const rows = gameRows(hist, { pid, t, title: (type, ttl) => tr((BY_ID[type] || {}).title || ttl || type), tourName: (id) => tn[id] || '' });
+  const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  downloadCSV(`dartbox-${slug(who)}-${day}.csv`, [GAME_COLUMNS.map((c) => t(c)), ...rows]);
 }
 
 // ------------------------------------------------------------------ personal trainer
@@ -1459,13 +1487,14 @@ async function renderTrainer(pid) {
 /** after a trainer drill: the result against its goal, and the next drill */
 async function fillTrainerBox() {
   await savePending;
+  if (mode === 'box' && !lastHistoryId) return;               // the box is still saving: the next revision fills it
   const el = () => document.getElementById('trainerbox');
   if (!el() || game.people.length !== 1) { if (el()) el().remove(); return; }
-  const g = game, person = g.people[0];
+  const g = game, id = gid, person = g.people[0];
   const rec = { stats: { [person.id]: g.summary(0) } };
   const r = rateDrill(rec, person.id, g.cfg.goal);
   const { A, nd } = await trainerData(person.id);
-  if (!el() || game !== g) return;
+  if (!el() || gid !== id) return;
   const res = !r ? '' : r.met === true ? `✓ ${t('Goal reached: {v} (goal {g}).', { v: r.value, g: r.goal })}`
     : r.met === false ? `${t('Goal {g} – this time {v}. It is set just above your level: keep at it.', { v: r.value ?? '–', g: r.goal })}`
       : r.value !== null && r.value !== undefined ? t('Result: {v}. That is your benchmark for next time.', { v: r.value }) : '';
@@ -1707,11 +1736,17 @@ async function renderTour(id) {
     ${nextCard}
     <div class="t-grid">${groups}</div>
     ${bracket}
-    <div class="row" style="margin-top:14px"><button id="trename" class="ghost">${t('Rename')}</button><button id="tdelete" class="ghost">${t('Delete tournament')}</button></div>
+    <div class="row" style="margin-top:14px"><button id="tcsv" class="ghost">⬇ ${t('Download (CSV)')}</button><button id="trename" class="ghost">${t('Rename')}</button><button id="tdelete" class="ghost">${t('Delete tournament')}</button></div>
     <p class="mut"><small>${t('The matches are saved in the statistics like any game. Undo a match there (or with ↶ on its results screen) and the tournament follows.')}</small></p>`;
   const byKey = Object.fromEntries(st.matches.map((m) => [m.key, m]));
   $app.querySelectorAll('[data-tplay]').forEach((b) => b.onclick = () => playMatch(T, byKey[b.dataset.tplay]));
   $app.querySelectorAll('[data-tquick]').forEach((b) => b.onclick = async () => { b.disabled = true; await quickMatch(T, byKey[b.dataset.tquick]); renderTour(id); });
+  document.getElementById('tcsv').onclick = () => {
+    const stage = (m) => (m.group !== undefined ? (T.format === 'groups' ? t('Group {g}', { g: groupLetter(m.group) }) : t('Round {n}', { n: m.round + 1 }))
+      : t(roundName(m.round, st.rounds.length).replace(/\d+/, '{n}'), { n: m.round + 1 }));
+    const { matches, places } = tournamentRows(T, st, { t, stage, history: D.hist });
+    downloadCSV(`${slug(T.name)}.csv`, [MATCH_COLUMNS.map((c) => t(c)), ...matches, ...(places.length ? [[], PLACE_COLUMNS.map((c) => t(c)), ...places] : [])]);
+  };
   document.getElementById('trename').onclick = async () => {
     const nm = prompt(t('Name'), T.name);
     if (nm === null || !nm.trim()) return;
@@ -1729,6 +1764,7 @@ async function renderTour(id) {
 const tourCheered = new Set();
 async function fillTourBox() {
   await savePending;
+  if (mode === 'box' && !lastHistoryId) return;               // the box is still saving: the next revision fills it
   const el = () => document.getElementById('tourbox');
   if (!el() || !game || !game.cfg.tournament) return;
   const ref = game.cfg.tournament;
@@ -1743,7 +1779,7 @@ async function fillTourBox() {
     html += `<p><b>${t('{name} wins the tournament!', { name: sideName(T, st.champion) })}</b></p>${placesHTML(T, st)}`;
     if (!tourCheered.has(T.id) && m && m.result) {
       tourCheered.add(T.id);
-      setTimeout(() => { play('match'); celebrate(t('{name} wins the tournament!', { name: (T.players.find((p) => p.id === st.champion) || {}).name || '' }), 'win', { confetti: true, sub: T.name, ms: 3500 }); }, 3000);
+      setTimeout(() => { sfx('match'); celebrate(t('{name} wins the tournament!', { name: (T.players.find((p) => p.id === st.champion) || {}).name || '' }), 'win', { confetti: true, sub: T.name, ms: 3500 }); }, 3000);
     }
   } else if (nx) {
     html += `<p>${t('Next match')}: <b>${sideName(T, nx.a)}</b> vs <b>${sideName(T, nx.b)}</b></p>`;
@@ -1751,7 +1787,7 @@ async function fillTourBox() {
   html += `<div class="row">${!st.done && nx ? `<button class="primary" id="tnext">${t('Play next match')}</button>` : ''}<a href="#/tournament/${T.id}"><button>${t('Tournament')}</button></a></div>`;
   el().innerHTML = html;
   const b = document.getElementById('tnext');
-  if (b) b.onclick = () => { if (bothBots(nx)) { location.hash = '#/tournament/' + T.id; return; } game = null; playMatch(T, nx); };
+  if (b) b.onclick = () => { if (bothBots(nx)) { location.hash = '#/tournament/' + T.id; return; } playMatch(T, nx); };
 }
 
 /** running tournaments on the home page */
@@ -2136,6 +2172,10 @@ function renderSettings() {
         <select data-lang="1">${LANG_CHOICES.map(([v, l]) => `<option value="${v}" ${st.lang === v ? 'selected' : ''}>${t(l)}</option>`).join('')}</select></div>`;
     }
     if (kind === 'callervoice') return callerVoiceRow(st);
+    if (kind === 'gamesound') {
+      return `<div class="setrow"><div><b>${t(labelText)}</b><div class="mut">${esc(t(desc))}</div></div>
+        <select data-gsound="1" style="width:auto">${[['auto', 'Automatic'], ['on', 'Always'], ['off', 'Never']].map(([v, l]) => `<option value="${v}" ${st.gameSound === v ? 'selected' : ''}>${t(l)}</option>`).join('')}</select></div>`;
+    }
     if (kind === 'idle') {
       return `<div class="setrow"><div><b>${t(labelText)}</b><div class="mut">${esc(t(desc))}</div></div>
         <div class="voicepick"><select data-idle="1">${IDLE_CHOICES.map((m) => `<option value="${m}" ${+st.idle === m ? 'selected' : ''}>${m ? t('After {n} min', { n: m }) : t('Off')}</option>`).join('')}</select>
@@ -2155,6 +2195,8 @@ function renderSettings() {
       <button id="t-reset" class="ghost">${t('Reset to defaults')}</button></div>`;
   $app.querySelectorAll('[data-key]').forEach((el) => el.onchange = () => { setSetting(el.dataset.key, el.checked); unlockAudio(); });
   $app.querySelectorAll('[data-range]').forEach((el) => el.oninput = () => setSetting(el.dataset.range, +el.value));
+  const gsel = $app.querySelector('[data-gsound]');
+  if (gsel) gsel.onchange = () => setSetting('gameSound', gsel.value);
   const isel = $app.querySelector('[data-idle]');
   if (isel) isel.onchange = () => setSetting('idle', +isel.value);
   document.getElementById('t-idle').onclick = (e) => { e.stopPropagation(); setTimeout(startIdle, 300); };
@@ -2235,7 +2277,7 @@ async function prewarmVoice() {
 }
 /** player names are spoken separately – render them when a game starts */
 function prefetchNames() {
-  if (!game || !getSettings().caller || !hasNaturalVoice()) return;
+  if (!game || !soundHere() || !getSettings().caller || !hasNaturalVoice()) return;
   const lang = getLang();
   game.s.players.forEach((p) => ['calm', 'hype'].forEach((s) =>
     fetch(sayUrl(lang, s, p.name), { method: 'HEAD' }).catch(() => {})));
@@ -2244,8 +2286,8 @@ function prefetchNames() {
 // ------------------------------------------------------------------ keyboard (kiosk with a keyboard)
 document.addEventListener('keydown', (e) => {
   if (page !== 'game' || !game || e.target.tagName === 'INPUT') return;
-  if (e.key === 'Enter') { e.preventDefault(); sel = null; act(() => game.next()); }
-  else if (e.key === 'Backspace') { e.preventDefault(); sel = null; act(() => game.undo(), { silent: true }); }
+  if (e.key === 'Enter') { e.preventDefault(); nextAction(); }
+  else if (e.key === 'Backspace') { e.preventDefault(); undoAction(); }
   else if (e.key === 'd' || e.key === 'D') { mod = mod === 2 ? 1 : 2; refreshKeypad(); }
   else if (e.key === 't' || e.key === 'T') { mod = mod === 3 ? 1 : 3; refreshKeypad(); }
   else if (e.key === 'm' || e.key === 'M') inputDart({ n: 0, m: 0 });
@@ -2253,25 +2295,35 @@ document.addEventListener('keydown', (e) => {
 
 // ------------------------------------------------------------------ start
 async function start() {
-  // Resume a game this box was hosting before a reload (e.g. browser restarted)
-  try {
-    const a = await api.get('active');
-    if (a && a.game && !a.matchOver && (a.hostId === TAB || (isKiosk && Date.now() - a.beat > 8000))) {
-      const g = restoreGame(a.game);
-      if (g) { hostGame(g); if (!location.hash || location.hash === '#/') location.hash = '#/game'; }
-    }
-  } catch { /* server not reachable yet */ }
   try { serverLang = (await api.get('about')).language || 'auto'; } catch { /* ignore */ }
   applyLang();
   await loadServerVoices();
+  // The box runs the game when its game service answers; otherwise this tab hosts (as before 1.15).
+  let r = null;
+  try { r = await fetch(`/api/game?client=${TAB}&kiosk=${isKiosk ? 1 : 0}`, { cache: 'no-store' }); } catch { /* not reachable */ }
+  if (r && r.ok) {
+    mode = 'box';
+    try { applySnapshot(await r.json(), { boot: true }); } catch { /* answered nonsense: the next poll tries again */ }
+    pollGame();
+  } else {
+    mode = 'tab';
+    // resume a game this screen was hosting before a reload (e.g. browser restarted)
+    try {
+      const a = await api.get('active');
+      if (a && a.game && !a.matchOver && (a.hostId === TAB || (isKiosk && Date.now() - a.beat > 8000))) {
+        const g = restoreGame(a.game);
+        if (g) { hostGame(g); if (!location.hash || location.hash === '#/') location.hash = '#/game'; }
+      }
+    } catch { /* server not reachable yet */ }
+    pollRemote();
+  }
   route();
   setTimeout(prewarmVoice, 8000);
   boardChip();
   pollBoard();
   pollBoardHealth();
-  pollRemote();
 }
 start();
 
 // exposed for tests / debugging
-window.__playroom = { BY_ID, get game() { return game; } };
+window.__playroom = { BY_ID, get game() { return game; }, get mode() { return mode; } };

@@ -27,3 +27,7 @@ jobs:
         run: python3 tests/test-board.py
       - name: Game engine tests
         run: node tests/run-engine-tests.mjs
+      - name: Game host tests (board input, bots, saving)
+        run: node tests/test-host.mjs
+      - name: Game service tests (games running on the box, end to end)
+        run: python3 tests/test-game.py

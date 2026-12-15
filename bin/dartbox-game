@@ -1,0 +1,11 @@
+#!/usr/bin/env node
+// dartbox-game: runs the playroom's games on the box - see lib/dartbox_game.mjs
+const fs = require('fs');
+const path = require('path');
+const { pathToFileURL } = require('url');
+
+const repo = path.join(__dirname, '..', 'lib', 'dartbox_game.mjs');
+const lib = fs.existsSync(repo) ? repo : '/usr/local/lib/dartbox/dartbox_game.mjs';
+import(pathToFileURL(lib).href)
+  .then((m) => m.main())
+  .catch((e) => { console.error(e); process.exit(1); });

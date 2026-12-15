@@ -13,6 +13,7 @@ export const DEFAULTS = {
   eventSounds: true,    // bust, 180, checkout, win, target hit
   caller: false,        // spoken caller
   callerVoice: {},      // per language: 'auto' | 'box:<piper voice>' | 'dev:<speechSynthesis voice name>'
+  gameSound: 'auto',    // sounds and caller of a game on this screen: 'auto' (see app.js soundHere), 'on', 'off'
   effects: true,        // big on-screen celebrations
   confetti: true,       // confetti for 180 / wins
   animations: !reducedMotion,  // animated scores and dart markers
@@ -28,6 +29,7 @@ export const DESCRIPTIONS = [
   ]],
   ['Sound', [
     ['sound', 'Sounds', 'Master switch for all sounds on this device.'],
+    ['gameSound', 'Game sounds on this screen', 'Automatic: the box\'s own screen plays the sounds and the caller of a game, a phone only when it started the game and the box\'s screen is off – so a room full of phones stays quiet.', 'gamesound'],
     ['volume', 'Volume', null, 'range'],
     ['dartSounds', 'Dart sounds', 'A short sound for every dart – higher for doubles and trebles.'],
     ['eventSounds', 'Event sounds', 'Bust, target hit, 180, checkout, leg and match won.'],

@@ -61,11 +61,11 @@ echo "==> Installing packages"
 apt_install() {
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    network-manager dnsmasq-base nftables iw wireless-regdb python3 curl ca-certificates avahi-daemon openssh-server \
+    network-manager dnsmasq-base nftables iw wireless-regdb python3 nodejs curl ca-certificates avahi-daemon openssh-server \
     cage chromium fonts-dejavu-core xwayland dbus-user-session sudo speech-dispatcher espeak-ng pipewire pipewire-pulse pipewire-alsa wireplumber \
     firmware-iwlwifi firmware-atheros firmware-realtek 2>/dev/null \
   || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    network-manager dnsmasq-base nftables iw wireless-regdb python3 curl ca-certificates avahi-daemon openssh-server \
+    network-manager dnsmasq-base nftables iw wireless-regdb python3 nodejs curl ca-certificates avahi-daemon openssh-server \
     cage chromium fonts-dejavu-core xwayland dbus-user-session sudo speech-dispatcher espeak-ng pipewire pipewire-pulse pipewire-alsa wireplumber
 }
 # (firmware packages need "non-free-firmware" in sources.list - second attempt skips them)
@@ -118,7 +118,7 @@ echo "==> Files"
 install -d /usr/local/lib/dartbox /usr/local/share/dartbox /etc/dartbox /var/lib/dartbox
 [ -n "$OWNER_USER" ] && echo "$OWNER_USER" > /etc/dartbox/owner
 install -m 644 VERSION release.conf /usr/local/share/dartbox/
-install -m 644 lib/dartbox_common.py lib/dartbox_net.py lib/dartbox_reset.py lib/dartbox_board.py /usr/local/lib/dartbox/
+install -m 644 lib/dartbox_common.py lib/dartbox_net.py lib/dartbox_reset.py lib/dartbox_board.py lib/dartbox_game.mjs /usr/local/lib/dartbox/
 install -m 644 webui/index.html webui/manifest.webmanifest /usr/local/share/dartbox/
 install -d /usr/local/share/dartbox/icons /usr/local/share/dartbox/playroom/icons
 install -m 644 webui/icons/*.png /usr/local/share/dartbox/icons/
@@ -126,7 +126,8 @@ install -m 644 playroom/icons/*.png /usr/local/share/dartbox/playroom/icons/
 install -d /usr/local/share/dartbox/kiosk-extension
 install -m 644 kiosk-extension/* /usr/local/share/dartbox/kiosk-extension/
 install -d /usr/local/share/dartbox/playroom/js /var/lib/dartbox/playroom
-install -m 644 playroom/index.html playroom/app.css playroom/manifest.webmanifest /usr/local/share/dartbox/playroom/
+# package.json marks the playroom's modules as ES modules: dartbox-game (Node) runs them too
+install -m 644 playroom/index.html playroom/app.css playroom/manifest.webmanifest playroom/package.json /usr/local/share/dartbox/playroom/
 install -m 644 playroom/js/*.js /usr/local/share/dartbox/playroom/js/
 install -d /usr/local/share/dartbox/fonts /usr/local/share/dartbox/playroom/fonts
 install -m 644 fonts/*.woff2 /usr/local/share/dartbox/fonts/
@@ -190,7 +191,7 @@ echo "==> Enabling services"
 systemctl daemon-reload
 udevadm control --reload-rules
 systemctl enable NetworkManager avahi-daemon dartbox-import-wifi \
-    dartbox-netmgr dartbox-web dartbox-button dartbox-kiosk dartbox-playroom dartbox-update-check.timer
+    dartbox-netmgr dartbox-web dartbox-button dartbox-kiosk dartbox-playroom dartbox-game dartbox-update-check.timer
 # Older installs had no playroom configured: switch it on
 if grep -q '^PLAYROOM_URL=$' /etc/dartbox/dartbox.conf; then
     sed -i 's#^PLAYROOM_URL=$#PLAYROOM_URL=http://localhost:8081/#' /etc/dartbox/dartbox.conf
@@ -275,6 +276,9 @@ fi
 # Running services pick up the new files (no-op on a first install before the reboot)
 echo "==> Restarting running dartbox services"
 systemctl try-restart dartbox-web dartbox-playroom dartbox-netmgr dartbox-button dartbox-kiosk || true
+# the game service: start it on an update too (it is new in 1.15); without Node the playroom hosts games in the browser as before
+if ! command -v node >/dev/null; then echo "    (Node.js missing - games run in the browser until it is installed)"
+elif systemctl is-active --quiet dartbox-playroom; then systemctl restart dartbox-game || true; fi
 systemctl start dartbox-update-check.timer 2>/dev/null || true
 
 if [ "$UPDATE_MODE" = 1 ]; then

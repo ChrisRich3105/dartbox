@@ -1,6 +1,20 @@
 # Plan: run playroom games on the box
 
-Status: planned, not started (decided 2026-12-02). Nothing below is implemented yet.
+Status: steps 1–3 done in v1.15.0 (2026-12-15); step 4 (removing the fallback) waits until a
+release has run in the field. Decided 2026-12-02.
+
+What was built differs from the plan in a few details:
+
+- The pure logic lives in `playroom/js/host.js` (class `Host`: board input, bots, quality, autosave,
+  history, event log) and `playroom/js/record.js`, instead of `boardinput.js` and `bots.js`. The
+  service (`lib/dartbox_game.mjs`, started by `bin/dartbox-game`) and the fallback tab use the same
+  class.
+- Board on/off is per game: the switch on any screen sends `{action:'board'}`.
+- Sound: setting `gameSound` (`auto`/`on`/`off`); in `auto` the kiosk plays, and the screen that
+  started the game only while no kiosk is watching.
+- The fallback is decided at page load: `/api/game` answering 503 means the tab hosts the game.
+- Tests: `tests/test-host.mjs` (Host) and `tests/test-game.py` (playroom + service + fake board
+  manager). The Playwright smoke test was replaced by manual CDP drives.
 
 ## Why
 

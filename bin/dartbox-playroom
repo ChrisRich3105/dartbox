@@ -33,6 +33,9 @@ Serves the playroom web app and a small JSON API:
   GET    /api/input?since=N              remote keypad inputs for the host
   POST   /api/input          {...}       remote keypad sends a dart / undo / next
 
+  GET    /api/game[?since=N&client=…]   the running game - passed through to dartbox-game (Node, the
+  POST   /api/game/start, /api/game/action  game runs on the box); 503 when that service is not running
+
   GET    /api/about                      version, support link, update hint, default language
   GET    /api/voices                     natural caller voices installed on the box {"de": true, …}
   GET    /api/say?lang=&style=&text=     caller phrase as WAV (Piper TTS, cached on disk)
@@ -233,6 +236,7 @@ ACTIVE = os.path.join(DATA, "active.json")
 LEAGUE = os.path.join(DATA, "league.json")
 TRAINER = os.path.join(DATA, "trainer.json")
 TOURNAMENTS = os.path.join(DATA, "tournaments.json")
+GAME_URL = os.environ.get("DARTBOX_GAME_URL", "http://127.0.0.1:8082")     # dartbox-game
 TOURNAMENT_LIMITS = {"ko": (3, 32), "rr": (3, 10), "groups": (6, 32)}     # players per format (tournament.js)
 TRAINER_LEVELS = ("", "beginner", "casual", "club", "league", "pro", "world")
 DAILY_GOALS = (0, 50, 100, 200, 300, 500)                # darts a day; 0 = no daily goal
@@ -650,11 +654,25 @@ class Handler(BaseHTTPRequestHandler):
         q = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
         return [p for p in path.split("/") if p], q
 
+    def proxy_game(self, method, raw=None):
+        """/api/game* goes to dartbox-game; a long-poll waits there up to 25 s"""
+        req = urllib.request.Request(GAME_URL + self.path, data=raw, method=method,
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=40) as r:
+                return self.send(r.status, r.read())
+        except urllib.error.HTTPError as e:
+            return self.send(e.code, e.read())
+        except (OSError, ValueError):
+            return self.send(503, {"error": "game service not running"})
+
     # -------------------------------------------------------------- GET
     def do_GET(self):
         parts, q = self.parts()
         if parts[:1] != ["api"]:
             return self.static(parts)
+        if parts[1:2] == ["game"]:
+            return self.proxy_game("GET")
         what = parts[1] if len(parts) > 1 else ""
         if what == "players":
             players = read_json(PLAYERS, [])
@@ -725,6 +743,9 @@ class Handler(BaseHTTPRequestHandler):
     # -------------------------------------------------------------- POST / PUT / DELETE
     def do_POST(self):
         parts, _ = self.parts()
+        if parts[1:2] == ["game"]:
+            n = int(self.headers.get("Content-Length") or 0)
+            return self.proxy_game("POST", self.rfile.read(n) if 0 < n <= 5_000_000 else b"{}")
         data = self.body()
         what = parts[1] if len(parts) > 1 else ""
         sub = parts[2] if len(parts) > 2 else ""

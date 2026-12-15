@@ -243,6 +243,7 @@ Everything can be switched off in **⚙ Settings** (per device, so the box's scr
 |---|---|
 | Sounds, volume | master switch for everything audible |
 | Dart sounds / event sounds | per dart, or only bust / 180 / checkout / win / target hit |
+| Game sounds on this screen | *Automatic*: the box's own screen plays a game's sounds and caller; a phone or laptop only when it started the game and the box's screen is off – so a room full of phones stays quiet. *Always* / *Never* override it per device |
 | Language | Deutsch / English / automatic (browser language, or the box default `LANGUAGE`) |
 | Caller · Voice | spoken scores on/off; **Voice** picks a natural voice of the box or one of this device's own voices, **▶ Listen** plays a sample (also while the caller is off) |
 | Celebrations, confetti, animations | big messages, confetti, counting scores; animations follow the system's "reduce motion" setting |
@@ -274,6 +275,7 @@ Everything can be switched off in **⚙ Settings** (per device, so the box's scr
 - **Set-up:** any match game with its settings, the players in seed order (↑ ↓, or *Draw lots*) and an optional bull-off before every match – otherwise the higher seed throws first.
 - **Playing it:** the tournament page shows the next match, the group tables and the bracket; *Play* starts a match, its results screen offers *Play next match*. A match between two computer opponents can be played out at once (*Quick result*). Running tournaments are listed on the *Play* page.
 - **Always right:** results come from the saved games, like the league table – undo a match on its results screen or delete it in the statistics, and the bracket follows. A drawn knockout match is played again. Tournament games don't count for the league.
+- **Download (CSV)** on the tournament page: every match with its stage, score, winner and date, and the final places.
 
 **Idle screen** – when nobody plays for a few minutes, the box's screen shows the clock, a running tournament, the latest results, the league table, the house records and who threw today, one after the other. A tap or a dart in the board brings the playroom back. On by default after 3 minutes on the box's own screen, off on phones and laptops (⚙ Settings → Visuals; *Show now* to try it).
 
@@ -281,19 +283,22 @@ Everything can be switched off in **⚙ Settings** (per device, so the box's scr
 
 **Statistics** – per player: an all-time hit map ("where your darts land"), X01 average, first-9 average, checkout %, highest checkout, best leg, 180s / 140+ / 100+, Cricket MPR, Bob's 27, doubles heat map, checkout and target practice rates, trend charts, recent sessions (wrong records can be deleted).
 
+**Download as a spreadsheet** – on the statistics page, *Games of {player}* or *All games* downloads a CSV file for Excel, Numbers or LibreOffice: one row per player and game with date, game, league/tournament/training, opponents, result, place, legs and sets, average, first 9, checkout %, highest checkout, best leg, 180s / 140+ / 100+, MPR and hit %. In German the file uses `;` and decimal commas, so German Excel opens it as columns straight away.
+
 **On your phone's home screen** – hub and playroom can be added as icons: Android Chrome *⋮ → Add to Home screen*, iPhone Safari *Share → Add to Home Screen* (opens full screen there). Phones see a short hint with these steps. A real "Install app" button would need HTTPS, which a box in the home network doesn't have.
+
+**The game runs on the box** – the box itself keeps the score, reads the board, throws for the computer opponents and saves the result; every screen (the box's monitor, phones, laptops) is just a window onto it. Start a game anywhere, and every other screen that opens the playroom shows the same game and can enter darts, correct or undo – a phone going to sleep or a closed tab changes nothing. A game survives a reboot or an update and goes on where it stopped. (If the box's game service is missing – it needs Node.js, which the installer adds – the screen that starts a game runs it itself, as before 1.15.)
 
 **Entering darts**
 
 - **Automatic:** with *Board on* (top right; on by default on the box's screen) darts detected by the Autodarts board are entered by themselves; pulling the darts out = next player.
 - **Instant darts:** the box listens to the board manager's live event stream, so a dart appears the moment the board sees it (polling takes over if the stream is unavailable).
 - **Board panel:** tap the board chip (top right) for the board's status – live camera picture, detection, calibration per camera – and one-tap **Reset** (stuck takeout), **Calibrate**, **Start/Stop detection** and **Restart cameras**. The chip turns red when the board isn't calibrated, hangs in takeout for more than 20 s, a camera delivers no picture for 15 s, or the board keeps seeing a hand.
-- **The box looks after the board:** a takeout that hangs on the empty board for 10 s is reset automatically (up to three times in a row). A hand the board keeps seeing for a minute although nothing moves (Board Manager 2.1, e.g. after switching on a light ring) gets a warning with **Restart detection**, and the box restarts the detection once by itself when the board is empty and no game is open. When more than a fifth of the last 100 detected darts had to be corrected by hand, the panel suggests calibrating. The panel lists what the box fixed. `BOARD_AUTO_FIX=0` turns the automatic fixes off. Automatic detection is **on by default on every device** (the board belongs to the box); switch it off per device in the same panel. If a game is already running on another screen, you can take it over or join as remote keypad.
+- **The box looks after the board:** a takeout that hangs on the empty board for 10 s is reset automatically (up to three times in a row). A hand the board keeps seeing for a minute although nothing moves (Board Manager 2.1, e.g. after switching on a light ring) gets a warning with **Restart detection**, and the box restarts the detection once by itself when the board is empty and no game is open. When more than a fifth of the last 100 detected darts had to be corrected by hand, the panel suggests calibrating. The panel lists what the box fixed. `BOARD_AUTO_FIX=0` turns the automatic fixes off. Automatic detection is **on by default** (the board belongs to the box); switching it off in the same panel switches it off for the running game on every screen.
 - **Keypad:** tap *Double* / *Treble*, then the number; *Next* = next player (missing darts count as misses). Tap a dart in the visit bar to correct it – also fixes wrong detections.
-- **Phone as remote keypad:** open the playroom on your phone while a game runs on the screen → *Remote keypad*.
+- **Phone as keypad:** open the playroom on your phone while a game runs – it shows the game with the keypad.
 - **Keyboard:** Enter = next, Backspace = undo, D / T = double / treble, M = miss.
 
-A running game survives a browser or box restart.
 
 ## Getting back into setup mode (reset)
 
@@ -391,7 +396,8 @@ get.sh                      one-line installer: newest release from GitHub -> in
 VERSION / release.conf      version of this tree / GitHub repo + support link
 bin/dartbox-netmgr          WiFi watchdog + hotspot state machine
 bin/dartbox-web             hub, WiFi setup, captive portal, screen remote, update API (:80)
-bin/dartbox-playroom        playroom server: players, history, board proxy, remote input (:8081)
+bin/dartbox-playroom        playroom server: players, history, board proxy, game proxy (:8081)
+bin/dartbox-game            game service (Node): runs the games on the box with the playroom's own JS (127.0.0.1:8082)
 bin/dartbox-update          online updates: check / apply / rollback
 bin/dartbox-selftest        post-update self-test
 bin/dartbox-kiosk           monitor detection + cage/Chromium
@@ -400,9 +406,11 @@ bin/dartbox-usbreset        USB stick reset/config (udev)
 bin/dartbox-ctl             small CLI (status / hotspot / forget / connect / reset / reset-undo)
 lib/dartbox_common.py       shared helpers
 lib/dartbox_board.py        board manager websocket client + watch (stuck takeout/hand, cameras, detection quality)
+lib/dartbox_game.mjs        the game service: board loop, bots, autosave, long-poll API for the screens
 webui/index.html            the hub
 playroom/                   playroom web app (plain ES modules, no build step):
-                              engine/games/training = rules, dartboard/charts/fx/sound = presentation
+                              engine/games/training = rules, host = running a game (box or tab),
+                              dartboard/charts/fx/sound = presentation
 kiosk-extension/            Chromium extension: 🎯 button + remote screen switching
 fonts/                      bundled web fonts (DejaVu Sans + Noto Emoji subsets) and build-fonts.py
 systemd/, config/           units, udev rule, default config
@@ -417,6 +425,8 @@ tests/                      static checks + game engine tests (also run in CI);
 bash tests/check-scripts.sh          # Python compiles, shell scripts parse, JSON valid
 node tests/run-engine-tests.mjs      # 90+ rule checks for all games and training modes
 python3 tests/test-board.py          # websocket client, board watch, playroom against a fake board manager
+node tests/test-host.mjs             # running a game: board darts, takeout, bots, undo, autosave
+python3 tests/test-game.py           # playroom + game service + fake board manager end to end (needs Node)
 ```
 
 **Making a release**

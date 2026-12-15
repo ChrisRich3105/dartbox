@@ -13,6 +13,13 @@ for f in bin/* lib/*.py; do
         bash -n "$f" && echo "ok  bash   $f" || { echo "ERR bash   $f"; fail=1; }
     fi
 done
+if command -v node >/dev/null; then
+    for f in bin/dartbox-game lib/*.mjs; do
+        node --check "$f" && echo "ok  node   $f" || { echo "ERR node   $f"; fail=1; }
+    done
+else
+    echo "--  node not installed: Node scripts not checked"
+fi
 for f in install.sh get.sh tests/*.sh image/build-iso.sh image/dartbox-firstboot image/select-disk.sh image/late-command.sh; do
     bash -n "$f" && echo "ok  bash   $f" || { echo "ERR bash   $f"; fail=1; }
 done
