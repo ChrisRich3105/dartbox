@@ -18,7 +18,7 @@ button:disabled { opacity: .4; cursor: default; }
 button.primary { background: var(--acc); color: #001425; }
 button.danger { background: #4a1d1b; color: #ffb4ab; }
 button.ghost { background: transparent; border: 1px solid var(--line); }
-select, input[type=text] { font: inherit; width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: #0e1013; color: var(--fg); }
+select, input[type=text], input[type=number] { font: inherit; width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: #0e1013; color: var(--fg); }
 h1 { font-size: 24px; margin: 4px 0 14px; } h2 { font-size: 18px; margin: 18px 0 10px; } h3 { font-size: 15px; margin: 0 0 8px; }
 .mut { color: var(--mut); }
 .hidden { display: none !important; }
@@ -57,6 +57,10 @@ main#app.full { max-width: none; padding: 10px 14px; }
 .plist li { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .plist li .nm { flex: 1; font-weight: 600; }
 .plist li button { padding: 6px 10px; }
+.plist li .hcp { display: flex; align-items: center; gap: 6px; }
+.plist li .hcp input { width: 76px; padding: 6px 8px; text-align: right; }
+.plist li .hcp small { min-width: 54px; }
+.pb-list { margin: 6px 0 0; padding-left: 18px; } .pb-list li { margin: 4px 0; }
 .setting { margin-bottom: 10px; }
 .setting label { display: block; font-size: 13px; color: var(--mut); margin-bottom: 4px; }
 

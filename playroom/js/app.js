@@ -12,9 +12,11 @@ import { boardSVG } from './dartboard.js';
 import { lineChart, PLAYER_COLORS } from './charts.js';
 import { BOT_LEVELS, botPlayer, botDart, aimPoint } from './bots.js';
 import { aimMap, aimAdvice } from './aim.js';
+import { averageOf, fairStarts } from './handicap.js';
+import { RECORDS, RECORD_BY_ID, personalBests, recordValues, newBests, activity } from './records.js';
 import { openPlace } from './engine.js';
 import { assess, progress, improvement, pHit, avgOf, MIN_DARTS } from './skill.js';
-import { nextDrill, rateDrill, prefsOf, goalProgress, LEVELS, MINUTES, FOCUS, CHECK_EVERY } from './trainer.js';
+import { nextDrill, rateDrill, prefsOf, goalProgress, LEVELS, MINUTES, FOCUS, CHECK_EVERY, DAILY_GOALS } from './trainer.js';
 import { computeLeague, lineup, stakes, monthStats, leagueMonths, nextFour, LEAGUE_TYPES, START, NEW_GAMES } from './league.js';
 
 const ALL = [...GAMES, ...TRAININGS];
@@ -75,6 +77,7 @@ function restoreGame(data) {
 
 function hostGame(g) {
   qualityFlush();
+  loadBests(g);
   briefSeen = new Set(); closeBriefing();
   game = g; sel = null; mod = 1; lastMsgT = Date.now(); lastHistoryId = null;
   board.seen = null; board.key = null; remoteIn.since = null;
@@ -88,7 +91,7 @@ function saveActive() {
     if (!game) return;
     const G = game.constructor;
     await api.send('PUT', 'active', {
-      hostId: TAB, beat: Date.now(), title: G.title, game: game.toJSON(), view: game.view(),
+      hostId: TAB, beat: Date.now(), title: G.title, game: game.toJSON(), view: game.liveView(),
       visit: game.s.visit, cur: game.throwerName(game.cur), visitClosed: game.s.visitClosed,
       legWinner: game.s.legWinner, matchOver: game.s.matchOver,
     }).catch(() => {});
@@ -105,6 +108,7 @@ function act(fn, { silent = false } = {}) {
   qualityTrack();
   const shown = silent ? false : handleEvents(game.events);
   game.events = [];
+  if (!silent) announceBests(shown);
   if (s.msg && s.msg.t > lastMsgT) { lastMsgT = s.msg.t; if (!shown) toast(tr(s.msg.text), s.msg.kind); }
   if (s.matchOver && !s.saved) { s.saved = true; savePending = saveHistory(false); }
   saveActive();
@@ -140,7 +144,7 @@ function scheduleBot() {
 }
 
 // ------------------------------------------------------------------ events -> sounds, effects, caller
-const PRIORITY = ['match', 'place', 'leg', 'checkout', '180', 'shanghai', 'whitehorse', 'killer', 'gotcha', 'out',
+const PRIORITY = ['match', 'place', 'leg', 'bulloff', 'checkout', '180', 'shanghai', 'whitehorse', 'killer', 'gotcha', 'out',
   'bust', 'halved', 'fail', 'marks', 'score', 'hit'];
 
 /** Returns true if a big on-screen effect was shown (then the plain toast is skipped). */
@@ -165,6 +169,11 @@ function handleEvents(evts) {
         play('leg');
         shown = celebrate(t(game.teamMode ? '{name} win the leg' : '{name} wins the leg', { name: nm(top.i) }), 'win', { ms: 2200 });
         call(callerParts('leg', nm(top.i), x01));
+        break;
+      case 'bulloff':
+        play('leg');
+        shown = celebrate(t('{name} throws first', { name: nm(top.i) }), 'good', { sub: t('Bull-off'), ms: 2000 });
+        call(callerParts('bulloff', nm(top.i)));
         break;
       case 'checkout': play('checkout'); shown = celebrate(t('Checkout {n}', { n: top.value }), 'great'); call(callerParts('checkout')); break;
       case '180': play('oneEighty'); shown = celebrate('180', 'great', { confetti: true, sub: t('ONE HUNDRED AND EIGHTY') }); call(callerParts('oneEighty')); break;
@@ -191,6 +200,55 @@ function handleEvents(evts) {
     if (m) call(callerParts('require', turn.who || nm(turn.i), +m[1]), { interrupt: false });
   }
   return shown;
+}
+
+// ------------------------------------------------------------------ personal bests (records.js)
+// The bests of every person before this game; a live record they beat (highest visit, checkout,
+// best 501 leg) is celebrated once per game, the rest show on the results screen.
+const pb = { game: null, base: {}, shown: {} };
+async function loadBests(g) {
+  pb.game = g; pb.base = {}; pb.shown = {};
+  await Promise.all(g.people.filter((p) => !p.bot).map(async (p) => {
+    let h = [];
+    try { h = await api.get('history?player=' + encodeURIComponent(p.id)); } catch { /* offline */ }
+    if (pb.game === g) pb.base[p.id] = personalBests(h, p.id);
+  }));
+}
+
+/** new bests of this game per person: [{name, pid, id, v, prev}] (only = 'live' while it runs) */
+function gameBests(only) {
+  if (!game || pb.game !== game) return [];
+  const out = [];
+  game.people.forEach((p, k) => {
+    if (p.bot || !pb.base[p.id]) return;
+    const vals = recordValues(game.constructor.stype, game.summary(k), { cfg: game.cfg });
+    for (const nb of newBests(pb.base[p.id], vals, only)) out.push({ name: p.name, pid: p.id, ...nb });
+  });
+  return out;
+}
+
+function announceBests(shownAlready) {
+  const fresh = gameBests('live').filter((b) => {
+    const seen = pb.shown[b.pid] || (pb.shown[b.pid] = {});
+    if (seen[b.id]) return false;
+    seen[b.id] = true;
+    return true;
+  });
+  if (!fresh.length) return;
+  const b = fresh[0];
+  setTimeout(() => {
+    play('special');
+    celebrate(t('Personal best!'), 'great', { confetti: true, sub: `${b.name} · ${t(RECORD_BY_ID[b.id].label)}: ${b.v}`, ms: 2600 });
+    call(callerParts('pb', b.name), { interrupt: false });
+  }, shownAlready ? 2300 : 300);
+}
+
+const fmtRecord = (id, v) => (id === 'avg' || id === 'mpr' ? (+v).toFixed(2) : String(v));
+function bestsBox() {
+  const list = gameBests('');
+  if (!list.length) return '';
+  return `<div class="card pb-box" style="max-width:760px;margin:12px auto 0"><h3>🏆 ${t('New personal bests')}</h3><ul class="pb-list">${list.map((b) =>
+    `<li><b>${esc(b.name)}</b> – ${esc(t(RECORD_BY_ID[b.id].label))}: <b>${fmtRecord(b.id, b.v)}</b> <span class="mut">(${t('before: {v}', { v: fmtRecord(b.id, b.prev) })})</span></li>`).join('')}</ul></div>`;
 }
 
 async function saveHistory(partial) {
@@ -536,7 +594,7 @@ async function renderHome() {
   const fresh = active && active.hostId !== TAB && Date.now() - active.beat < 8000;
   let banner = '';
   if (game) {
-    banner = `<div class="card resume"><div class="grow">${t('{game} is running here', { game: `<b>${esc(tr(game.constructor.title))}</b>` })}<br><span class="mut">${esc(tr(game.view().info))}</span></div>
+    banner = `<div class="card resume"><div class="grow">${t('{game} is running here', { game: `<b>${esc(tr(game.constructor.title))}</b>` })}<br><span class="mut">${esc(tr(game.liveView().info))}</span></div>
       <a href="#/game"><button class="primary">${t('Back to game')}</button></a></div>`;
   } else if (active && active.game && !active.matchOver) {
     banner = `<div class="card resume"><div class="grow"><b>${esc(tr(active.title))}</b> ${fresh ? t('is running on another screen') : t('was not finished')}<br>
@@ -608,6 +666,30 @@ async function renderSetup(id) {
   let trainerExtra = null;                       // a trainer drill opened here to change its settings
   try { const tn = JSON.parse(sessionStorage.getItem('trainerNext') || 'null'); if (tn && tn.id === id) trainerExtra = tn.extra; } catch { /* ignore */ }
   sessionStorage.removeItem('trainerNext');
+  // optional extras, off unless switched on (remembered per game): bull-off, fair start (X01)
+  let bullOn = store.get('bullOff.' + id, false);
+  let hcpOn = store.get('hcp.' + id, false);
+  const avgs = new Map();                        // pid -> 3-dart average for the fair start (null = unknown)
+  const hcpEdit = {};                            // start scores changed by hand
+  let avgLoading = false;
+  const loadAvgs = async () => {
+    const missing = chosen.filter((pid) => !avgs.has(pid));
+    if (!missing.length || avgLoading) return;
+    avgLoading = true;
+    await Promise.all(missing.map(async (pid) => {
+      let h = [];
+      if (known.has(pid)) { try { h = await api.get('history?player=' + encodeURIComponent(pid)); } catch { /* offline */ } }
+      avgs.set(pid, averageOf(pid, h));
+    }));
+    avgLoading = false;
+    draw();
+  };
+  const handicapStarts = () => {
+    const start = +cfg.start;
+    const fair = fairStarts(start, Object.fromEntries(chosen.map((pid) => [pid, avgs.get(pid) ?? null])));
+    for (const [pid, v] of Object.entries(hcpEdit)) if (pid in fair) fair[pid] = Math.min(start, Math.max(2, v));
+    return fair;
+  };
 
   const draw = () => {
     const pool = players.filter((p) => !chosen.includes(p.id));
@@ -616,6 +698,16 @@ async function renderSetup(id) {
     const okCount = count >= Math.max(G.minPlayers, teams) && count <= G.maxPlayers;
     // league: any match game, people only, at least two sides
     const lgOk = !G.training && count >= 2 && chosen.every((pid) => known.has(pid));
+    const bullOk = !G.training && (teams >= 2 ? Math.min(teams, count) : count) >= 2;
+    const hcpOk = G.stype === 'x01' && !G.training && teams < 2 && count >= 2 && !(lgOk && leagueOn);
+    const hcp = hcpOk && hcpOn ? handicapStarts() : null;
+    if (hcp) loadAvgs();
+    const hcpCell = (pid) => {
+      if (!hcp) return '';
+      const a = avgs.get(pid);
+      return `<span class="hcp"><input type="number" inputmode="numeric" data-hcp="${esc(pid)}" min="2" max="${+cfg.start}" value="${hcp[pid]}" aria-label="${esc(t('Start score'))}">
+        <small class="mut">${avgs.has(pid) ? (a ? `⌀ ${Math.round(a)}` : t('no average yet')) : '…'}</small></span>`;
+    };
     const teamTag = (k) => (teams >= 2 ? `<span class="chip team t${k % teams}">${t('Team {n}', { n: (k % teams) + 1 })}</span>` : '');
     $app.innerHTML = `
       <h1>${esc(tr(G.title))} ${G.training ? `<span class="chip">${t('Training')}</span>` : ''}</h1>
@@ -624,7 +716,7 @@ async function renderSetup(id) {
         <div class="card">
           <h3>${t('Players')} <span class="mut">(${G.minPlayers === G.maxPlayers ? G.minPlayers : `${G.minPlayers}–${G.maxPlayers}`})</span></h3>
           ${teams >= 2 ? `<p class="mut" style="margin:0 0 6px">${t('Players are dealt into teams in list order and throw in that order – use ↑ ↓ to change teams.')}</p>` : ''}
-          <ul class="plist">${chosen.map((pid, k) => `<li><span class="mut">${k + 1}.</span><span class="nm">${esc(who(pid).name)}</span>${teamTag(k)}
+          <ul class="plist">${chosen.map((pid, k) => `<li><span class="mut">${k + 1}.</span><span class="nm">${esc(who(pid).name)}</span>${teamTag(k)}${hcpCell(pid)}
             <button data-up="${k}" ${k ? '' : 'disabled'}>↑</button><button data-dn="${k}" ${k < count - 1 ? '' : 'disabled'}>↓</button><button data-rm="${k}">✕</button></li>`).join('')
             || `<li class="mut">${t('Tap names below to add players')}</li>`}</ul>
           <div class="row" style="margin-top:8px"><button id="shuffle" ${count > 1 ? '' : 'disabled'}>${t('🔀 Shuffle order')}</button></div>
@@ -640,6 +732,11 @@ async function renderSetup(id) {
             || `<p class="mut">${t('No settings.')}</p>`}
           ${lgOk ? `<label class="setrow lgtoggle"><div><b>🏅 ${t('League game')}</b><div class="mut">${t('Counts for the league table.')} <a href="#/league">${t('Table')}</a></div></div>
             <input type="checkbox" class="switch" id="lgon" ${leagueOn ? 'checked' : ''}></label>` : ''}
+          ${hcpOk ? `<label class="setrow"><div><b>${t('Handicap (fair start)')}</b><div class="mut">${t('Weaker players start lower, by their measured 3-dart averages. Every start score can be changed in the player list.')}</div></div>
+            <input type="checkbox" class="switch" id="hcpon" ${hcpOn ? 'checked' : ''}></label>` : ''}
+          ${G.stype === 'x01' && !G.training && hcpOn && lgOk && leagueOn ? `<p class="mut">${t('League games are played without handicap.')}</p>` : ''}
+          ${bullOk ? `<label class="setrow"><div><b>🎯 ${t('Bull-off')}</b><div class="mut">${t('Before the first leg everyone throws one dart at the bull – the closest starts.')}</div></div>
+            <input type="checkbox" class="switch" id="bullon" ${bullOn ? 'checked' : ''}></label>` : ''}
           <button id="start" class="primary" style="width:100%;margin-top:6px" ${okCount ? '' : 'disabled'}>${t('Start {game}', { game: esc(tr(G.title)) })}</button>
           ${okCount ? '' : `<p class="mut">${t('Choose {n} player(s).', { n: `${Math.max(G.minPlayers, teams)}${G.maxPlayers > Math.max(G.minPlayers, teams) ? `–${G.maxPlayers}` : ''}` })}</p>`}
         </div>
@@ -658,10 +755,19 @@ async function renderSetup(id) {
     $app.querySelectorAll('[data-set]').forEach((el) => el.onchange = () => {
       const s = G.settings.find((x) => x.key === el.dataset.set);
       cfg[s.key] = s.options[+el.value][0];
-      if (s.key === 'teams') draw();
+      if (s.key === 'teams' || s.key === 'start') draw();
     });
     const lgon = document.getElementById('lgon');
-    if (lgon) lgon.onchange = () => { leagueOn = lgon.checked; };
+    if (lgon) lgon.onchange = () => { leagueOn = lgon.checked; draw(); };
+    const hcpon = document.getElementById('hcpon');
+    if (hcpon) hcpon.onchange = () => { hcpOn = hcpon.checked; draw(); };
+    const bullon = document.getElementById('bullon');
+    if (bullon) bullon.onchange = () => { bullOn = bullon.checked; };
+    $app.querySelectorAll('[data-hcp]').forEach((el) => el.onchange = () => {
+      const v = Math.round(+el.value);
+      if (Number.isFinite(v) && v >= 2) hcpEdit[el.dataset.hcp] = v; else delete hcpEdit[el.dataset.hcp];
+      draw();
+    });
     document.getElementById('shuffle').onclick = () => { chosen.sort(() => Math.random() - 0.5); draw(); };
     document.getElementById('newp').onsubmit = async (e) => {
       e.preventDefault();
@@ -681,7 +787,10 @@ async function renderSetup(id) {
       api.send('POST', 'players/touch', { ids: chosen.filter((pid) => known.has(pid)) });
       if (game && !game.s.matchOver && !confirm(t('A game is running here. Replace it?'))) return;
       store.set('leagueOn.' + id, leagueOn);
-      hostGame(new G({ ...cfg, ...(lgOk && leagueOn ? { league: true } : {}), ...(trainerExtra && chosen.length === 1 ? trainerExtra : {}) }, chosen.map(who)));
+      store.set('bullOff.' + id, bullOn);
+      store.set('hcp.' + id, hcpOn);
+      hostGame(new G({ ...cfg, ...(lgOk && leagueOn ? { league: true } : {}), ...(trainerExtra && chosen.length === 1 ? trainerExtra : {}),
+        ...(bullOk && bullOn ? { bullOff: true } : {}), ...(hcp ? { starts: hcp } : {}) }, chosen.map(who)));
       prefetchNames();
       location.hash = '#/game';
     };
@@ -768,7 +877,7 @@ async function renderGame() {
     if (active && active.game && !active.matchOver) { const g = restoreGame(active.game); if (g) { hostGame(g); } }
     if (!game) { location.hash = '#/'; return; }
   }
-  const G = game.constructor, s = game.s, v = game.view();
+  const G = game.constructor, s = game.s, v = game.liveView();
   if (s.matchOver) { lastGameHTML = ''; renderResults(); return; }
   if (!document.getElementById('gamepage')) {
     lastGameHTML = '';
@@ -828,7 +937,7 @@ function renderBoardPanel(s) {
   if (!show) return;
   const html = boardSVG({
     hits: s.visit,
-    targets: st.showTargets && game.canThrow() ? game.targets() : [],
+    targets: st.showTargets && game.canThrow() ? game.liveTargets() : [],
     animate: st.animations,
   });
   if (html !== lastBoardHTML) { lastBoardHTML = html; panel.innerHTML = html; }
@@ -878,6 +987,7 @@ function renderResults() {
       ${open >= 2 ? `<p class="mut">${t('Places marked – are not played out. Play on to decide them, or leave them open: in the league only the decided places count.')}</p>` : ''}
       <p class="mut">${t('Results are saved to the statistics.')}</p>
     </div>
+    ${bestsBox()}
     ${game.cfg.trainer ? `<div id="trainerbox" class="card tr-box" style="max-width:760px;margin:12px auto 0"></div>` : ''}
     ${game.cfg.league ? `<div id="leaguebox" class="card lg-box">${leagueBox.id === lastHistoryId && lastHistoryId ? leagueBox.html : ''}</div>` : ''}
     ${resultsVisuals()}`;
@@ -1059,8 +1169,13 @@ async function renderStats(pid) {
     <div class="heatcell big">${boardSVG({ scatter: heat, pos, scatterMode: 'density' })}<div class="mut">${esc(topSegments(heat))}<br>Miss: ${Math.round(((heat.Miss || 0) / darts) * 100)}%<br><small>${
       pos.length >= darts ? t('One dot per dart, where the board saw it.')
         : t('One dot per dart: {p} of {n} where the board saw them, the others (typed in or corrected) at a random spot in the bed they hit.', { p: pos.length, n: darts })}</small></div></div></div>` : '';
+  const bests = personalBests(hist, pid);
+  const day = (ts) => new Date(ts * 1000).toLocaleDateString(locale(), { day: 'numeric', month: 'numeric', year: '2-digit' });
+  const bestCard = Object.keys(bests).length ? `<div class="card"><h3>🏆 ${t('Personal bests')}</h3><table class="lg-table">${RECORDS.filter((r) => bests[r.id]).map((r) =>
+    `<tr><td>${esc(t(r.label))}</td><td class="num"><b>${fmtRecord(r.id, bests[r.id].v)}</b></td><td class="mut">${day(bests[r.id].ts)}</td></tr>`).join('')}</table></div>` : '';
   $app.innerHTML = `<h1>${t('Statistics')}</h1><div class="pchips">${chips}</div>
     <h2>${esc(name)}</h2>
+    ${bestCard}
     ${heatCard}
     ${groups.map((g) => `<div class="card">
       <div class="row spread"><h3>${esc(tr(g.title))}</h3><span class="mut">${t(g.count === 1 ? '{n} session' : '{n} sessions', { n: g.count })}${g.multi ? ` · ${t('{w} won of {m}', { w: g.wins, m: g.multi })}` : ''}</span></div>
@@ -1220,6 +1335,16 @@ function aimCard(S) {
   </div></div></div>`;
 }
 
+/** today's darts against the daily goal, and the streak of days with darts */
+function todayCard(hist, pid, now, prefs) {
+  const a = activity(hist, pid, now), goal = +prefs.daily || 0;
+  if (!a.today && !a.streak && !goal) return '';
+  const done = goal && a.today >= goal;
+  const bar = goal ? `<div class="tr-goalbar"><span>${t('{n} of {g} darts', { n: a.today, g: goal })}</span><div class="lg-prob"><i style="width:${Math.min(100, (a.today / goal) * 100).toFixed(0)}%;background:${done ? 'var(--ok)' : PLAYER_COLORS[2]}"></i><i></i></div><span class="mut">${done ? '✓' : Math.round((a.today / goal) * 100) + ' %'}</span></div>` : `<p>${t('{n} darts', { n: a.today })}</p>`;
+  const streak = a.streak ? (a.active ? t('{n}-day streak – keep it going tomorrow.', { n: a.streak }) : t('{n}-day streak – throw today to keep it.', { n: a.streak })) : t('No streak yet – throw today to start one.');
+  return `<div class="card"><h3>${t('Today')}</h3>${bar}<p>🎯 ${esc(streak)}${a.best > a.streak ? ` <span class="mut">${t('(longest: {n} days)', { n: a.best })}</span>` : ''}</p></div>`;
+}
+
 async function trainerData(pid) {
   const [hist, all] = await Promise.all([api.get('history?player=' + encodeURIComponent(pid)), api.get('trainer')]);
   const now = Date.now() / 1000, A = assess(hist, pid, now);
@@ -1295,10 +1420,11 @@ async function renderTrainer(pid) {
     <div class="setting"><label>${t('Minutes per drill')}</label>${sel('trmin', MINUTES.map((m) => [m, t('{n} minutes', { n: m })]), prefs.minutes)}</div>
     <div class="setting"><label>${t('Focus')}</label>${sel('trfocus', FOCUS.map((f) => [f, areaName(f)]), prefs.focus)}</div>
     <div class="setting"><label>${t('Goal')}</label>${sel('trgoal', [['', t('none')], ...LEVELS.map((l) => [l.id, levelName(l.id)])], prefs.goal)}</div>
+    <div class="setting"><label>${t('Daily goal')}</label>${sel('trdaily', DAILY_GOALS.map((n) => [n, n ? t('{n} darts', { n }) : t('none')]), prefs.daily)}</div>
     <p class="mut"><small>${t('Saved on the box for {name}.', { name: esc(player.name) })}</small></p></div>`;
 
   $app.innerHTML = `<h1>${t('Trainer')}</h1><div class="pchips">${chips}</div><h2>${esc(player.name)}</h2>
-    ${drillCard}${levelCard}${aimCard(A.scoring)}${progressCard}${settingsCard}`;
+    ${todayCard(hist, pid, now, prefs)}${drillCard}${levelCard}${aimCard(A.scoring)}${progressCard}${settingsCard}`;
   document.getElementById('trstart').onclick = () => startDrill(nd, player);
   const ch = document.getElementById('trchange');
   if (ch) ch.onclick = () => {
@@ -1312,6 +1438,7 @@ async function renderTrainer(pid) {
   document.getElementById('trmin').onchange = (e) => save('minutes', +e.target.value);
   document.getElementById('trfocus').onchange = (e) => save('focus', e.target.value);
   document.getElementById('trgoal').onchange = (e) => save('goal', e.target.value);
+  document.getElementById('trdaily').onchange = (e) => save('daily', +e.target.value);
 }
 
 /** after a trainer drill: the result against its goal, and the next drill */

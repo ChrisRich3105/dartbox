@@ -15,6 +15,9 @@
 //   targets()              optional: segments to highlight on the board for the current player
 //                          [{n, m}] (m = 0: whole number), [{any: 'D'|'T'}]
 //   traceValue(i)          optional: number charted after every visit (remaining, score, …)
+//
+// The UI asks liveView() / liveTargets() rather than view() / targets(): during the optional
+// bull-off (cfg.bullOff, see below) they show the bull-off instead of the game.
 //   callTurn(i)            optional: what the caller says when player i steps up
 //
 // Teams (games with static teams = true and cfg.teams >= 2): s.players are the sides, in
@@ -99,6 +102,7 @@ export class Game {
     this.initLeg();
     this.resetTrace();
     this.beginVisit();
+    if (this.cfg.bullOff && n >= 2 && !this.constructor.training) this.startBullOff();
   }
 
   /**
@@ -248,6 +252,7 @@ export class Game {
   /** Throw one dart. Returns false if the visit is closed (waiting for next()). */
   dart(d) {
     if (!this.canThrow()) return false;
+    if (this.s.bull) return this.bullDart(d);
     this.pushUndo();
     const s = this.s;
     s.msg = null;
@@ -273,6 +278,7 @@ export class Game {
   next() {
     const s = this.s;
     if (s.matchOver) return false;
+    if (s.bull) return this.bullNext();
     this.pushUndo();
     if (s.legWinner !== null) { this.startNextLeg(); return true; }
     // darts not thrown / not detected count as misses (games can tell them apart by this.padding)
@@ -317,6 +323,99 @@ export class Game {
     this.undoStack = saved.undo;
     return false;
   }
+
+  // ------------------------------------------------------------ bull-off (optional: cfg.bullOff)
+  // Before the first leg every side throws one dart at the bull – a team its first player – and
+  // the closest starts; the others follow in list order. Each throw is a visit of its own (pull
+  // the dart or press Next). Sides that tie for closest throw again. Bull-off darts count for
+  // nothing else (no statistics, no heat map).
+  //   s.bull = { left: [sides still in], k: index in left of the thrower, round, res: {side: {key, mm, exact}} }
+
+  /** distance from the centre in mm: the spot the board saw, else the middle of the bed hit */
+  static bullDistance(d, key) {
+    if (d && Number.isFinite(d.x) && Number.isFinite(d.y)) return Math.hypot(d.x, d.y);
+    if (key === 'Bull') return 3;
+    if (key === '25') return 11;
+    if (key === 'Miss') return 999;
+    return { T: 103, D: 166, S: 130 }[key[0]] || 130;      // a single: either side of the treble
+  }
+
+  startBullOff() {
+    const s = this.s;
+    s.bull = { left: [...Array(this.n).keys()], k: 0, round: 1, res: {} };
+    this.events = [];
+    this.bullTurn(0);
+  }
+
+  bullTurn(i) {
+    const s = this.s;
+    s.cur = i;
+    s.visit = [];
+    s.visitClosed = false;
+    s.visitCommitted = true;                  // nothing to commit: the game's visit hooks stay out of it
+    s.visitOwner = i;
+    this.emit('turn', { i, who: this.throwerName(i), call: '' });
+  }
+
+  bullDart(d) {
+    const s = this.s, b = s.bull;
+    this.pushUndo();
+    s.msg = null;
+    const key = Game.histKey(d);
+    const exact = !!d && Number.isFinite(d.x) && Number.isFinite(d.y) && posFits(d.x, d.y, key);
+    const at = exact ? { x: d.x, y: d.y } : {};
+    d = d && d.m ? { n: d.n, m: d.m, ...at } : { ...MISS, ...at };
+    s.visit.push(d);
+    b.res[s.cur] = { key, mm: Math.round(Game.bullDistance(exact ? d : null, key) * 10) / 10, exact };
+    s.visitClosed = true;
+    this.emit('dart', { d, i: s.cur, k: 1 });
+    return true;
+  }
+
+  bullNext() {
+    const s = this.s, b = s.bull;
+    this.pushUndo();
+    if (!b.res[s.cur]) b.res[s.cur] = { key: 'Miss', mm: 999, exact: false };    // Next without a dart
+    s.visitNo++;
+    b.k++;
+    if (b.k < b.left.length) { this.bullTurn(b.left[b.k]); return true; }
+    const best = Math.min(...b.left.map((i) => b.res[i].mm));
+    const tied = b.left.filter((i) => b.res[i].mm - best < 0.5);           // the board reports to 0.5 mm
+    if (tied.length > 1) {
+      b.left = tied; b.k = 0; b.round++;
+      this.msg(`Tie: ${tied.map((i) => this.name(i)).join(', ')} throw again`, 'info');
+      this.bullTurn(tied[0]);
+      return true;
+    }
+    const w = tied[0];
+    s.bullWinner = w;
+    delete s.bull;
+    s.legStarter = w;
+    s.round = 1;
+    s.cur = w;
+    this.msg(`${this.name(w)} throws first`, 'win');
+    this.emit('bulloff', { i: w });
+    this.beginVisit();
+    return true;
+  }
+
+  /** the scoreboard model: the bull-off while it runs, else the game's view() */
+  liveView() {
+    const b = this.s.bull;
+    if (!b) return this.view();
+    return {
+      info: b.round > 1 ? `Bull-off · round ${b.round}` : 'Bull-off',
+      hint: 'Closest to the bull throws first',
+      cols: this.s.players.map((_, i) => {
+        const r = b.res[i];
+        const big = r ? (r.key === 'Miss' ? 'Miss' : r.key.replace(/^S/, '')) : '–';
+        return this.col(i, big, [r && r.exact ? `${r.mm} mm` : ''], { out: !b.left.includes(i), legs: 0, sets: 0 });
+      }),
+    };
+  }
+
+  /** where to aim now (board highlight, computer players) */
+  liveTargets() { return this.s.bull ? [{ n: 25, m: 2 }] : this.targets(); }
 
   // ------------------------------------------------------------ flow
   pushUndo() {

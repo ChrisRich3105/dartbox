@@ -78,6 +78,77 @@ export function checkout(rem, darts = 3, outMode = 'double') {
   return best;
 }
 
+// ------------------------------------------------------------ set-up shots
+// When the darts left in a visit cannot finish, they should leave a good finish for the next
+// visit: a favourite double (D20, D16, …) for one dart, else a two-dart finish, else as few points
+// as possible – and never a bust or a bogey number (159, 162, …). Every aimed dart is also judged
+// by where it lands when it misses a little: a treble that lands in its single. The plan maximises
+// the expected value of the leave (60 % intended, 40 % the near miss). The bull's eye is no set-up
+// target (far harder to hit than the model would think); the 25 is.
+const SETUP_AIMS = [
+  ...Array.from({ length: 20 }, (_, k) => ({ n: k + 1, m: 3 })),
+  ...Array.from({ length: 20 }, (_, k) => ({ n: k + 1, m: 1 })),
+  { n: 25, m: 1 },
+];
+const nearMiss = (d) => (d.m === 3 ? { n: d.n, m: 1 } : d);
+const HIT = 0.6;
+
+/** how good it is to start the next visit on `left` */
+function leaveValue(left, outMode) {
+  if (oneDartFinish(left, outMode)) {
+    if (outMode !== 'double') return 100;
+    const k = DOUBLE_PREF.indexOf(left === 50 ? 25 : left / 2);
+    return left === 50 ? 80 : 100 - k;
+  }
+  if (checkout(left, 2, outMode)) return 70 - left / 20;
+  if (checkout(left, 3, outMode)) return 50 - left / 20;
+  return (left <= 170 ? 15 : 30) - left / 10;             // bogey numbers are worse than a bit more to go
+}
+
+const setupCache = new Map();
+/** expected value of standing on `rem` with `k` darts left in the visit, and the best aim */
+function setupValue(rem, k, outMode) {
+  const key = `${rem}|${k}|${outMode}`;
+  if (setupCache.has(key)) return setupCache.get(key);
+  let res;
+  if (k === 0) res = { v: leaveValue(rem, outMode), aim: null };
+  else if (checkout(rem, k, outMode)) res = { v: 120 + 10 * k, aim: null };    // a finish is on: go for it
+  else {
+    const after = (d) => {
+      const r = rem - score(d);
+      if (r < 0 || (outMode !== 'straight' && r <= 1)) return -50;              // bust: the visit is wasted
+      return setupValue(r, k - 1, outMode).v;
+    };
+    res = { v: -Infinity, aim: null };
+    for (const a of SETUP_AIMS) {
+      const m = nearMiss(a);
+      const v = m === a ? after(a) : HIT * after(a) + (1 - HIT) * after(m);
+      if (v > res.v + 1e-9) res = { v, aim: a };
+    }
+  }
+  setupCache.set(key, res);
+  return res;
+}
+
+/**
+ * Set-up plan when `rem` cannot be finished with the `darts` left: the darts to aim at (as far as
+ * this visit goes) and what they leave if they hit. null if a checkout is possible or nothing helps.
+ * { darts: [{n, m}, …], leave }
+ */
+export function setupShot(rem, darts = 3, outMode = 'double') {
+  if (darts < 1 || rem < 2 || checkout(rem, darts, outMode)) return null;
+  const out = [];
+  let r = rem;
+  for (let k = darts; k > 0; k--) {
+    if (checkout(r, k, outMode)) { out.push(...checkout(r, k, outMode)); r = 0; break; }
+    const { aim } = setupValue(r, k, outMode);
+    if (!aim) break;
+    out.push(aim);
+    r -= score(aim);
+  }
+  return out.length ? { darts: out, leave: r } : null;
+}
+
 /** True if `rem` can be finished with one dart under outMode. */
 export function oneDartFinish(rem, outMode = 'double') {
   if (outMode === 'straight') return (rem >= 1 && rem <= 20) || rem === 25 || rem === 50 || (rem <= 60 && (rem % 3 === 0 || (rem % 2 === 0 && rem <= 40)));

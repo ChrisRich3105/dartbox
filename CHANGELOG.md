@@ -5,6 +5,16 @@ All notable changes. The section of a version is used as its GitHub release note
 
 Format: `## vX.Y.Z – YYYY-MM-DD`, newest first.
 
+## v1.13.0 – 2026-12-15
+
+Better X01 hints, a fair start for mixed levels, and your personal bests.
+
+- **Set-up shots:** when the darts left in a visit can't finish, the X01 hint now shows where to aim for a good finish next time instead of "no checkout" – e.g. 61 with one dart: *25 → 36*, 111 with two: *T20 · 11 → 40*. It avoids busts and bogey numbers and allows for a treble landing in its single. The board view highlights the shot, and the computer opponents play it too.
+- **Bull-off (optional):** switch on *Bull-off* in the setup of any match game. Before the first leg everyone throws one dart at the bull – the closest starts. With the board the exact distance decides; a tie throws again. Pull the dart or press *Next* after each throw. The darts don't count anywhere else.
+- **Handicap – fair start (optional):** switch on *Handicap* in the X01 setup and weaker players start lower, in proportion to their 3-dart averages as the trainer measures them (bots by their level). The strongest player keeps the full start, and every start score can be changed in the player list. Not for team or league games; a shortened start never counts as a best leg.
+- **Personal bests:** highest visit, highest checkout, best 501 leg, best match average, best Cricket MPR, Bob's 27, fastest Around the Clock, JDC, 121 ladder, skill check and Count Up – listed with their date on the statistics page. Beat your highest visit, checkout or best leg and the playroom celebrates on the spot; the results screen lists every new best of the game against the old one.
+- **Today and your streak** (Trainer): darts thrown today against an optional daily goal, and how many days in a row you have thrown.
+
 ## v1.12.0 – 2026-12-15
 
 A box that looks after its board – and tells you where to aim.

@@ -17,7 +17,7 @@ Serves the playroom web app and a small JSON API:
   POST   /api/league/season  {name}      end the current season now and start a new one (ranking reset)
   PUT    /api/league/season/<id> {name}  rename a season
 
-  GET    /api/trainer                    personal trainer settings {pid: {minutes, focus, goal, started}}
+  GET    /api/trainer                    personal trainer settings {pid: {minutes, focus, goal, daily, started}}
   PUT    /api/trainer/<pid>  {...}       save one player's trainer settings (the level is computed from the history)
 
   GET    /api/active                     running game (for resume / remote keypad)
@@ -227,6 +227,7 @@ ACTIVE = os.path.join(DATA, "active.json")
 LEAGUE = os.path.join(DATA, "league.json")
 TRAINER = os.path.join(DATA, "trainer.json")
 TRAINER_LEVELS = ("", "beginner", "casual", "club", "league", "pro", "world")
+DAILY_GOALS = (0, 50, 100, 200, 300, 500)                # darts a day; 0 = no daily goal
 
 
 def trainer_prefs(old, data):
@@ -238,6 +239,8 @@ def trainer_prefs(old, data):
         out["focus"] = data["focus"]
     if data.get("goal") in TRAINER_LEVELS:
         out["goal"] = data["goal"]
+    if data.get("daily") in DAILY_GOALS:
+        out["daily"] = data["daily"]
     if isinstance(data.get("startSigma"), (int, float)) and 1 <= data["startSigma"] <= 300 and "startSigma" not in out:
         out["startSigma"] = float(data["startSigma"])
     out.setdefault("started", time.time())

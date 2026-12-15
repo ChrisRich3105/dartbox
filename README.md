@@ -209,7 +209,7 @@ On the box's own screen, every page has a small **🎯** button bottom-left that
 
 | Game | Options |
 |---|---|
-| X01 | 101 – 1001 · straight / double / master in · double / straight / master out · legs and sets · round limit · checkout suggestions · teams |
+| X01 | 101 – 1001 · straight / double / master in · double / straight / master out · legs and sets · round limit · checkout suggestions and set-up shots · optional handicap (fair start) · teams |
 | Cricket | standard / cut-throat / no-score · 15–20 + Bull, Tactics (10–20 + Bull) or 6 random numbers · legs/sets · round limit · teams |
 | Around the Clock | 1→20, 20→1 or random · any / singles / doubles / trebles · doubles/trebles skip ahead · finish on bull |
 | Shanghai | 7, 10 or 20 rounds · Shanghai = instant win or just points |
@@ -223,6 +223,12 @@ On the box's own screen, every page has a small **🎯** button bottom-left that
 | Nine Lives | Around the Clock with 3 / 5 / 9 lives · finish on bull · legs |
 
 **Computer opponents** (every game and training): add bots from *Beginner* (⌀ about 28) through *Casual*, *Club*, *League* and *Pro* to *World class* (⌀ about 106) next to the players. A bot throws by itself when it is its turn, aims where the game points (checkout route, open numbers, next target, …) and misses as much as its level does, so its averages, doubles and checkouts are realistic. Bots can also be team mates.
+
+**Set-up shots** (X01): when the darts left can't finish, the hint shows where to aim for a good leave instead – e.g. 61 with one dart: *25 → 36*; 111 with two: *T20 · 11 → 40*. It avoids busts and bogey numbers and allows for a treble landing in its single. The board view highlights it and computer opponents play it too.
+
+**Optional before the game** (both off by default, switched on in the setup and remembered per game):
+- **Bull-off** (every match game): before the first leg everyone throws one dart at the bull – a team its first player – and the closest starts. With the board the exact spot decides (in mm), typed in the bed (bull before 25 before the rest); a tie throws again. Pull the dart or press Next after each throw. The darts count for nothing else.
+- **Handicap – fair start** (X01, not in teams or league games): weaker players start lower, in proportion to their 3-dart averages as the trainer measures them (bots by their level) – half the average, half the start score. The strongest player keeps the full start; every start score can be changed by hand. A shortened start never counts as a best leg.
 
 **Teams** (X01, Cricket): 2–4 teams. Players are dealt into teams in the order of the line-up and throw in that order, so team mates alternate visit by visit. Scores are shared; averages, checkouts and the hit map stay per person.
 
@@ -250,7 +256,8 @@ Everything can be switched off in **⚙ Settings** (per device, so the box's scr
 - **Honest numbers:** the level comes with a 95 % range that narrows the more you throw; newer darts count more (half after 30 days), the skill check twice. Over time the trainer compares your first four weeks with your latest four and only calls it *improved* when the change is bigger than normal ups and downs.
 - **One drill at a time:** the trainer picks the next drill from the training modes, with settings for your level (checkout ranges, darts per double, …) and a goal just above what your level predicts – aimed at your weaker side. After the drill: goal reached or not, and *Next drill*. A new skill check every three weeks. Every drill (and each part of the skill check) starts with a short card: what to do, what to aim at and how it counts – **?** in the game header shows it again.
 - **Where to aim:** a heat map of the board for your scoring spread – how many points a dart aimed at each spot scores on average. Tight groupings belong on T20; with a wider spread T19, and further on the area left of the bull, score more because the misses still land on big numbers. The card names the best spot and what it is worth against T20 (in points per visit), and only advises a change of a point per visit or more.
-- **Settings per player, saved on the box:** minutes per drill (10/20/30), focus (automatic, scoring, doubles, finishing) and a goal level with a progress bar. A results reset in the hub also clears the trainer's progress.
+- **Today and your streak:** darts thrown today against an optional daily goal (50–500 darts), and how many days in a row you have thrown.
+- **Settings per player, saved on the box:** minutes per drill (10/20/30), focus (automatic, scoring, doubles, finishing), a goal level with a progress bar and the daily goal. A results reset in the hub also clears the trainer's progress.
 
 **League** (🏅 *League* in the menu) – an office ladder with Elo ratings, like the ones for table tennis:
 
@@ -260,6 +267,8 @@ Everything can be switched off in **⚙ Settings** (per device, so the box's scr
 - **Table:** rating, last change, games, wins–losses, win %, form (last five), winning streaks and the X01 average. Below it a rating chart over the season, **duos** (best partnerships) and **rivalries** (head-to-head records), and the latest league games.
 - **Month:** pick a month for its awards – *Player of the month* (most rating gained), best average, most 180s, highest checkout, most games, best duo – and a monthly table.
 - **Seasons (reset):** *Start a new season* puts every rating back to 1000. Past seasons stay viewable with their champion, and no game is deleted. Deleting a wrong record in the statistics recalculates the table.
+
+**Personal bests** – highest visit, highest checkout, best 501 leg, best match average (30+ darts), best Cricket MPR, Bob's 27, fastest Around the Clock, JDC, 121 ladder, skill check and Count Up, each with its date on the statistics page. Beat your highest visit, checkout or best leg and the playroom celebrates on the spot (and the caller says so); the results screen lists every new best of the game against the old one.
 
 **Statistics** – per player: an all-time hit map ("where your darts land"), X01 average, first-9 average, checkout %, highest checkout, best leg, 180s / 140+ / 100+, Cricket MPR, Bob's 27, doubles heat map, checkout and target practice rates, trend charts, recent sessions (wrong records can be deleted).
 

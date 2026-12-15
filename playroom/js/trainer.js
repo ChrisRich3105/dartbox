@@ -6,7 +6,8 @@
 import { pHit, ppd, avgOf, levelIndex, levelOf, DAY } from './skill.js';
 import { BOT_LEVELS } from './bots.js';
 
-export const DEFAULT_PREFS = { minutes: 20, focus: 'auto', goal: '' };
+export const DEFAULT_PREFS = { minutes: 20, focus: 'auto', goal: '', daily: 0 };
+export const DAILY_GOALS = [0, 50, 100, 200, 300, 500];       // darts a day (0 = none)
 export const MINUTES = [10, 20, 30];
 export const FOCUS = ['auto', 'scoring', 'doubles', 'finishing'];
 export const CHECK_EVERY = 21;              // days between skill checks

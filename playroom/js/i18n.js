@@ -40,6 +40,8 @@ export function tr(s) {
 // ------------------------------------------------------------------ patterns for engine strings
 const RULES = [
   [/^Set (\d+) \(first to (\d+)\)$/, (a, b) => `Satz ${a} (auf ${b})`],
+  [/^Tie: (.*) throw again$/, (a) => `Gleichstand: ${a} werfen noch mal`],
+  [/^(.*) throws first$/, (a) => `${a} beginnt`],
   [/^Leg (\d+) \(first to (\d+)\)$/, (a, b) => `Leg ${a} (auf ${b})`],
   [/^Round (\d+)\/(\d+)$/, (a, b) => `Runde ${a}/${b}`],
   [/^Round (\d+)$/, (a) => `Runde ${a}`],
@@ -412,4 +414,21 @@ const DE = {
   'At the marked spot ≈ {b}, that is {g} more.': 'Auf die markierte Stelle ≈ {b}, also {g} mehr.',
   'fewer points': 'weniger Punkte', 'more': 'mehr',
   'For scoring, when the game does not ask for a number. Worked out from your scoring spread (≈ {s} mm) – the model assumes your darts scatter the same in every direction. The tighter your darts, the more T20 pays; with a wider spread T19 or the area around the bull score more, because a miss there still lands on big numbers.': 'Fürs Scoring, wenn das Spiel keine bestimmte Zahl verlangt. Berechnet aus deiner Streuung beim Scoring (≈ {s} mm) – das Modell nimmt an, dass deine Darts in alle Richtungen gleich streuen. Je enger deine Darts, desto mehr lohnt die T20; bei größerer Streuung bringen die T19 oder die Gegend ums Bull mehr, weil ein Fehlwurf dort immer noch auf großen Zahlen landet.',
+  // ---- bull-off, fair start, personal bests, daily goal
+  'Bull-off': 'Ausbullen', 'Closest to the bull throws first': 'Wer am nächsten am Bull ist, beginnt', 'handicap': 'Handicap',
+  '{name} throws first': '{name} beginnt',
+  'Before the first leg everyone throws one dart at the bull – the closest starts.': 'Vor dem ersten Leg wirft jeder einen Dart aufs Bull – wer am nächsten dran ist, beginnt.',
+  'Handicap (fair start)': 'Handicap (fairer Start)',
+  'Weaker players start lower, by their measured 3-dart averages. Every start score can be changed in the player list.': 'Schwächere Spieler starten niedriger, passend zu ihrem gemessenen 3-Dart-Schnitt. Jeder Startwert lässt sich in der Spielerliste ändern.',
+  'League games are played without handicap.': 'Ligaspiele werden ohne Handicap gespielt.', 'no average yet': 'noch kein Schnitt',
+  'Personal best!': 'Persönliche Bestleistung!', 'New personal bests': 'Neue persönliche Bestleistungen', 'Personal bests': 'Persönliche Bestleistungen',
+  'before: {v}': 'vorher: {v}',
+  'Highest visit': 'Höchste Aufnahme', 'Best 501 leg (darts)': 'Bestes 501-Leg (Darts)', 'Best match average': 'Bester Match-Schnitt',
+  'Best Cricket MPR': 'Beste Cricket-MPR', "Best Bob's 27": "Bestes Bob's 27", 'Fastest Around the Clock (darts)': 'Schnellstes Around the Clock (Darts)',
+  'Best JDC Challenge': 'Beste JDC Challenge', 'Highest 121 ladder finish': 'Höchstes Finish der 121-Leiter', 'Best skill check': 'Bester Leistungstest',
+  'Best Count Up': 'Bestes Count Up',
+  'Daily goal': 'Tagesziel', '{n} darts': '{n} Darts', 'Today': 'Heute', '{n} of {g} darts': '{n} von {g} Darts',
+  '{n}-day streak – keep it going tomorrow.': '{n} Tage in Folge – morgen weitermachen.',
+  '{n}-day streak – throw today to keep it.': '{n} Tage in Folge – wirf heute, um die Serie zu halten.',
+  'No streak yet – throw today to start one.': 'Noch keine Serie – wirf heute und starte eine.', '(longest: {n} days)': '(längste: {n} Tage)',
 };

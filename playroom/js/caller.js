@@ -35,6 +35,8 @@ const PHRASES = {
     killer: (name) => [N(name, 'hype'), P('is a killer!', 'hype')],
     whitehorse: () => [P('White horse!', 'hype')],
     out: (name) => [N(name), P('is out.')],
+    bulloff: (name) => [N(name), P('to throw first. Game on!')],
+    pb: (name) => [P('Personal best for', 'hype'), N(name, 'hype')],
   },
   de: {
     score(n) {
@@ -57,6 +59,8 @@ const PHRASES = {
     killer: (name) => [N(name, 'hype'), P('ist ein Killer!', 'hype')],
     whitehorse: () => [P('White Horse!', 'hype')],
     out: (name) => [N(name), P('ist raus.')],
+    bulloff: (name) => [N(name), P('beginnt. Game on!')],
+    pb: (name) => [P('Persönliche Bestleistung für', 'hype'), N(name, 'hype')],
   },
 };
 
@@ -83,6 +87,6 @@ export function prewarmList(lang) {
   for (let n = 2; n <= 170; n++) add(T.require('x', n));
   ['oneEighty', 'shanghai', 'whitehorse'].forEach((k) => add(T[k]()));
   add(T.leg('x', true)); add(T.leg('x', false)); add(T.match('x', true, false)); add(T.match('x', false, false)); add(T.match('x', false, true));
-  add(T.killer('x')); add(T.out('x'));
+  add(T.killer('x')); add(T.out('x')); add(T.bulloff('x')); add(T.pb('x'));
   return out;
 }

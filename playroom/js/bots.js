@@ -51,6 +51,6 @@ export function throwAt([ax, ay], sigma, rand = Math.random) {
 /** the bot's next dart in this game */
 export function botDart(game, levelId, rand = Math.random) {
   const lv = botLevel(levelId) || BOT_LEVELS[2];
-  const t = (game.targets() || [])[0];
+  const t = ((game.liveTargets ? game.liveTargets() : game.targets()) || [])[0];
   return throwAt(aimPoint(t, lv.sigma), lv.sigma, rand);
 }

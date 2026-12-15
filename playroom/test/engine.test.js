@@ -1,5 +1,7 @@
 // Engine tests – run in a browser: import('/test/engine.test.js').then(m => m.run())
-import { parse, checkout, label, bedAt as bedAtMM, boardPos, posFits } from '../js/darts.js';
+import { parse, checkout, setupShot, label, score, bedAt as bedAtMM, boardPos, posFits } from '../js/darts.js';
+import { fairStarts, averageOf } from '../js/handicap.js';
+import { personalBests, newBests, recordValues, activity } from '../js/records.js';
 import { X01, Cricket, AroundTheClock, Shanghai, Killer, HalveIt, CountUp, Baseball, Gotcha, Golf, Scram, NineLives } from '../js/games.js';
 import { Bobs27, Doubles, CheckoutPractice, TargetPractice, AtcTraining, X01Training, Ladder121, JdcChallenge } from '../js/training.js';
 import { playerStats } from '../js/stats.js';
@@ -751,6 +753,96 @@ export function run() {
     eq('aim: same map from the cache', aimMap(30) === aimMap(30.01), true);
     const svg = boardSVG({ overlay: { href: 'data:image/png;base64,AA', half: 173, marks: [{ x: 1, y: 2, kind: 'best' }, { x: 0, y: -103, kind: 'ref' }] } });
     eq('aim: board overlay drawn', [svg.includes('<image href="data:image/png;base64,AA"'), svg.includes('b-best'), svg.includes('b-ref')], [true, true, true]);
+  }
+
+  // ---------------- set-up shots (no checkout left)
+  {
+    const su = (r, k, o) => { const x = setupShot(r, k, o); return x ? `${x.darts.map(label).join(' ')} -> ${x.leave}` : null; };
+    eq('setup: 61 with one dart -> 25 leaves 36', su(61, 1), '25 -> 36');
+    eq('setup: 111 with two -> T20 11 leaves 40', su(111, 2), 'T20 11 -> 40');
+    eq('setup: 501 -> trebles', su(501, 3), 'T20 T20 T20 -> 321');
+    eq('setup: master out 61 -> T7 leaves 40', su(61, 1, 'master'), 'T7 -> 40');
+    eq('setup: none while a checkout is on', [su(100, 2), su(40, 1), su(1, 3)], [null, null, null]);
+    // the intended path never busts, and always leaves something finishable or ends in a checkout
+    let bad = [];
+    for (let r = 2; r <= 300; r++) for (let k = 1; k <= 3; k++) {
+      const x = setupShot(r, k);
+      if (!x) { if (!checkout(r, k)) bad.push(`${r}/${k}: no plan`); continue; }
+      let left = r;
+      for (const d of x.darts) { left -= score(d); if (left === 1 || left < 0) bad.push(`${r}/${k} busts`); }
+      if (x.leave !== left || x.darts.some((d) => d.n === 25 && d.m === 2 && left !== 0)) bad.push(`${r}/${k} odd`);
+      if (r - 60 * k <= 150 && left > 170) bad.push(`${r}/${k} leaves ${left}`);
+    }
+    eq('setup: plans for 2..300 never bust and leave a finish', bad.slice(0, 5), []);
+    const g = new X01({ start: 501 }, P('A', 'B'));
+    throwAll(g, 'T20 T20 T20 | T20 T20 T20 | T20 T20 T20 | T20 T20 T20 | 5');     // A on 136 after 365, then 5: 131 with 2 darts
+    eq('setup: X01 hint shows the set-up and the leave', g.hint().includes('→'), true);
+    eq('setup: X01 targets follow it', g.targets().length >= 1, true);
+  }
+
+  // ---------------- bull-off (optional)
+  {
+    const g = new X01({ start: 301, bullOff: true }, P('A', 'B'));
+    eq('bull-off: starts before the first leg', [!!g.s.bull, g.liveView().info, g.liveTargets()], [true, 'Bull-off', [{ n: 25, m: 2 }]]);
+    g.dart(parse('25')); g.next(); g.dart(parse('Bull')); g.next();
+    eq('bull-off: closest starts', [g.s.bull, g.s.cur, g.s.legStarter, g.s.bullWinner], [undefined, 1, 1, 1]);
+    eq('bull-off: darts count for nothing', [g.s.ps[0].darts, g.s.ps[1].darts, Object.keys(g.s.hist[0]).length, g.g.rem], [0, 0, 0, [301, 301]]);
+    g.dart(parse('T20'));
+    eq('bull-off: then the game as usual', g.g.rem, [301, 241]);
+    const tie = new X01({ bullOff: true }, P('A', 'B', 'C'));
+    tie.dart(parse('25')); tie.next(); tie.dart(parse('25')); tie.next(); tie.dart(parse('5')); tie.next();
+    eq('bull-off: a tie throws again (only the tied)', [tie.s.bull.round, tie.s.bull.left, tie.s.cur], [2, [0, 1], 0]);
+    tie.dart({ n: 25, m: 1, x: 12, y: 0 }); tie.next(); tie.dart({ n: 25, m: 1, x: 0, y: 9 }); tie.next();
+    eq('bull-off: the board\'s spot decides', [tie.s.bull, tie.s.cur], [undefined, 1]);
+    const u = new X01({ bullOff: true }, P('A', 'B'));
+    u.dart(parse('Bull')); u.undo();
+    eq('bull-off: undo', [u.s.visit.length, !!u.s.bull, u.canThrow()], [0, true, true]);
+    u.dart(parse('5')); u.correct(0, parse('Bull')); u.next(); u.next();                   // B: Next without a dart = miss
+    eq('bull-off: correction and a skipped throw', u.s.cur, 0);
+    const tm = new Cricket({ teams: 2, bullOff: true }, P('A', 'B', 'C', 'D'));
+    tm.dart(parse('5')); tm.next(); tm.dart(parse('Bull')); tm.next();
+    eq('bull-off: teams (first player each)', [tm.s.cur, tm.throwerName()], [1, 'B']);
+    const off = new X01({}, P('A', 'B'));
+    eq('bull-off: off by default', off.s.bull, undefined);
+    const solo = new X01({ bullOff: true }, P('A'));
+    eq('bull-off: not alone', solo.s.bull, undefined);
+    const bg = new X01({ bullOff: true }, [{ id: 'bot:pro:1', name: 'Bot', bot: 'pro' }, ...P('A')]);
+    const bd = botDart(bg, 'world', seeded(3));
+    eq('bull-off: bots aim at the bull', Math.hypot(bd.x, bd.y) < 40, true);
+  }
+
+  // ---------------- fair start (handicap)
+  {
+    eq('fair start: by the averages', fairStarts(501, { a: 60, b: 30, c: null }), { a: 501, b: 251, c: 501 });
+    eq('fair start: never below 41', fairStarts(101, { a: 100, b: 5 }).b, 41);
+    eq('fair start: bots from their level', Math.round(averageOf('bot:club:1')), Math.round(avgOf(22)));
+    eq('fair start: unknown person', averageOf('p9', []), null);
+    const g = new X01({ start: 501, starts: { p1: 301 } }, P('A', 'B'));
+    eq('fair start: start scores per player', [g.g.rem, g.handicapped(), g.view().cols[1].sub.includes('Start: 301')], [[501, 301], true, true]);
+    throwAll(g, '| T20 T20 T20 | | T20 T20 T20 | | T20 T19 D12');                   // B: 301 in 9 darts
+    eq('fair start: no personal best leg from a short start', [g.summary(1).bestLeg, g.summary(1).handicap, g.summary(1).start], [0, true, 301]);
+    const r = new X01({ start: 501, starts: { p1: 301 } }, [P('A', 'B')[1], P('A', 'B')[0]]);
+    eq('fair start: follows the player in a rematch', r.g.rem, [301, 501]);
+    eq('fair start: ignored for teams', new X01({ teams: 2, starts: { p1: 301 } }, P('A', 'B', 'C', 'D')).g.rem, [501, 501]);
+  }
+
+  // ---------------- personal bests, daily darts, streak
+  {
+    const rec = (ts, st, stype = 'x01', extra = {}) => ({ ts, stype, cfg: {}, stats: { a: st }, players: [{ id: 'a' }], ...extra });
+    const H = [rec(100, { highVisit: 100, highCo: 60, start: 501, bestLeg: 24, darts: 60, avg: 50 }),
+      rec(200, { highVisit: 140, highCo: 40, start: 301, bestLeg: 12, darts: 20, avg: 70 }),
+      rec(300, { highVisit: 120, highCo: 80, start: 501, bestLeg: 21, handicap: true, darts: 40, avg: 55 })];
+    const pb = personalBests(H, 'a');
+    eq('bests: from the history', [pb.visit.v, pb.checkout.v, pb.leg501.v, pb.avg.v, pb.visit.ts], [140, 80, 24, 55, 200]);
+    eq('bests: beaten values only, a first is none', newBests(pb, { visit: 180, checkout: 50, leg501: 18, mpr: 3 }),
+      [{ id: 'visit', v: 180, prev: 140 }, { id: 'leg501', v: 18, prev: 24 }]);
+    eq('bests: live ones only', newBests(pb, { visit: 180, avg: 90 }, 'live').map((b) => b.id), ['visit']);
+    eq('bests: Around the Clock only in its plain form', [recordValues('atc', { finished: true, finishDarts: 40, mode: 'any' }, { cfg: {} }).atc,
+      recordValues('atc', { finished: true, finishDarts: 30, mode: 'any' }, { cfg: { skip: true } }).atc], [40, undefined]);
+    const day = 86400, noon = new Date(2026, 11, 15, 12).getTime() / 1000;
+    const act = (k, darts) => ({ ts: noon - k * day, stats: { a: {} }, hist: { a: { T20: darts } }, players: [{ id: 'a' }] });
+    eq('activity: today and the streak', activity([act(0, 30), act(0, 12), act(1, 9), act(2, 9), act(4, 9)], 'a', noon), { today: 42, streak: 3, active: true, best: 3 });
+    eq('activity: the streak holds until tonight', activity([act(1, 9), act(2, 9)], 'a', noon), { today: 0, streak: 2, active: false, best: 2 });
   }
 
   const failed = results.filter((r) => !r.ok);

@@ -1,6 +1,6 @@
 // All match games. Training modes live in training.js.
 import { Game } from './engine.js';
-import { score, label, checkout, oneDartFinish, shuffle } from './darts.js';
+import { score, label, checkout, setupShot, oneDartFinish, shuffle } from './darts.js';
 
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, k) => a + k);
 const opts = (vals) => vals.map((v) => [v, String(v)]);
@@ -34,9 +34,16 @@ export class X01 extends Game {
       highCo: 0, bestLeg: 0, t180: 0, t140: 0, t100: 0, t60: 0, busts: 0, highVisit: 0 };
   }
 
+  /** start score of side i: its handicap start (cfg.starts = {playerId: score}, fair start) or the game's */
+  startOf(i) {
+    const h = this.cfg.starts && !this.teamMode ? +this.cfg.starts[this.s.players[i].id] : 0;
+    return h >= 2 && h <= +this.cfg.start ? h : +this.cfg.start;
+  }
+  handicapped() { return !this.teamMode && this.s.players.some((_, i) => this.startOf(i) !== +this.cfg.start); }
+
   initLeg() {
     const g = this.g, n = this.n;
-    g.rem = fill(n, +this.cfg.start);
+    g.rem = Array.from({ length: n }, (_, i) => this.startOf(i));
     g.opened = fill(n, this.cfg.inMode === 'straight');
     g.legDarts = fill(n, 0);
     g.visits = fill(n, () => []);
@@ -94,7 +101,8 @@ export class X01 extends Game {
     if (g.rem[i] === 0) {
       p.coHits++;
       p.highCo = Math.max(p.highCo, g.vsRem);
-      if (!this.teamMode) p.bestLeg = p.bestLeg ? Math.min(p.bestLeg, g.legDarts[i]) : g.legDarts[i];   // a team leg is not a personal best
+      // a team leg or a shortened (handicap) start is no personal best
+      if (!this.teamMode && this.startOf(i) === +this.cfg.start) p.bestLeg = p.bestLeg ? Math.min(p.bestLeg, g.legDarts[i]) : g.legDarts[i];
     }
     g.visits[i].push(g.bust ? 'Bust' : pts);
     if (g.visits[i].length > 5) g.visits[i].shift();
@@ -121,6 +129,8 @@ export class X01 extends Game {
       const r = checkout(g.rem[i], left, this.cfg.outMode);
       if (r) return r.map((d) => ({ n: d.n, m: d.m }));
     }
+    const su = setupShot(g.rem[i], left, this.cfg.outMode);       // no finish: leave a good one
+    if (su) return su.darts.map((d) => ({ n: d.n, m: d.m }));
     return g.rem[i] > 60 ? [{ n: 20, m: 3 }] : [];
   }
 
@@ -129,15 +139,19 @@ export class X01 extends Game {
     if (s.legWinner !== null || s.matchOver) return '';
     if (!g.opened[i]) return this.cfg.inMode === 'double' ? 'Double in' : 'Double or treble in';
     const left = this.dartsPerVisit - s.visit.length;
-    if (g.rem[i] > 170 || left <= 0) return '';
-    const route = checkout(g.rem[i], left, this.cfg.outMode);
-    return route ? route.map(label).join(' · ') : (g.rem[i] <= 170 ? 'no checkout' : '');
+    if (left <= 0) return '';
+    const route = g.rem[i] <= 170 && checkout(g.rem[i], left, this.cfg.outMode);
+    if (route) return route.map(label).join(' · ');
+    // no finish: the set-up shot and what it leaves ("T20 · 11 → 40") – only once a finish is near
+    const su = setupShot(g.rem[i], left, this.cfg.outMode);
+    if (su && su.leave <= 170) return `${su.darts.map(label).join(' · ')} → ${su.leave}`;
+    return g.rem[i] <= 170 ? 'no checkout' : '';
   }
 
   view() {
     const g = this.g;
     return {
-      info: `${this.cfg.start} · ${this.cfg.inMode !== 'straight' ? this.cfg.inMode + ' in · ' : ''}${this.cfg.outMode} out · ${this.infoLine()}`,
+      info: `${this.cfg.start}${this.handicapped() ? ' · handicap' : ''} · ${this.cfg.inMode !== 'straight' ? this.cfg.inMode + ' in · ' : ''}${this.cfg.outMode} out · ${this.infoLine()}`,
       hint: this.hint(),
       cols: this.s.players.map((_, i) => {
         const p = this.sideStats(i);
@@ -145,6 +159,7 @@ export class X01 extends Game {
           `⌀ ${avg3(p.points, p.darts).toFixed(2)}`,
           g.visits[i].length ? 'Last: ' + g.visits[i].slice(-3).join(', ') : '',
           `Darts: ${g.legDarts[i]}`,
+          this.startOf(i) !== +this.cfg.start ? `Start: ${this.startOf(i)}` : '',
         ]);
       }),
     };
@@ -154,7 +169,8 @@ export class X01 extends Game {
     const p = this.s.ps[i];
     return {
       ...p, avg: avg3(p.points, p.darts), first9: avg3(p.f9points, p.f9darts),
-      coPct: pct(p.coHits, p.coAttempts), start: +this.cfg.start, ...(this.teamMode ? { team: true } : {}),
+      coPct: pct(p.coHits, p.coAttempts), start: this.teamMode ? +this.cfg.start : this.startOf(i),
+      ...(this.teamMode ? { team: true } : {}), ...(!this.teamMode && this.startOf(i) !== +this.cfg.start ? { handicap: true } : {}),
     };
   }
 }
