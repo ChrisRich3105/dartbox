@@ -17,6 +17,12 @@ Serves the playroom web app and a small JSON API:
   POST   /api/league/season  {name}      end the current season now and start a new one (ranking reset)
   PUT    /api/league/season/<id> {name}  rename a season
 
+  GET    /api/tournaments                tournaments [{id, name, type, cfg, format, players, bullOff, created}]
+                                         (the bracket and tables are computed from the history)
+  POST   /api/tournaments    {...}       create one: name, type, cfg, format (ko|rr|groups), players [{id, name}]
+  PUT    /api/tournaments/<id> {name}    rename
+  DELETE /api/tournaments/<id>           delete (its games stay in the history)
+
   GET    /api/trainer                    personal trainer settings {pid: {minutes, focus, goal, daily, started}}
   PUT    /api/trainer/<pid>  {...}       save one player's trainer settings (the level is computed from the history)
 
@@ -226,6 +232,8 @@ HISTORY = os.path.join(DATA, "history.jsonl")
 ACTIVE = os.path.join(DATA, "active.json")
 LEAGUE = os.path.join(DATA, "league.json")
 TRAINER = os.path.join(DATA, "trainer.json")
+TOURNAMENTS = os.path.join(DATA, "tournaments.json")
+TOURNAMENT_LIMITS = {"ko": (3, 32), "rr": (3, 10), "groups": (6, 32)}     # players per format (tournament.js)
 TRAINER_LEVELS = ("", "beginner", "casual", "club", "league", "pro", "world")
 DAILY_GOALS = (0, 50, 100, 200, 300, 500)                # darts a day; 0 = no daily goal
 
@@ -306,6 +314,36 @@ def league_seasons():
     if not isinstance(data, dict) or not data.get("seasons"):
         data = {"seasons": [{"id": "s1", "name": "", "start": 0, "end": None}]}
     return data
+
+
+def tournament_def(data):
+    """A new tournament from the playroom's form, or (None, error)."""
+    if not isinstance(data, dict):
+        return None, "bad request"
+    fmt = data.get("format")
+    typ = str(data.get("type", ""))
+    cfg = data.get("cfg") if isinstance(data.get("cfg"), dict) else {}
+    if fmt not in TOURNAMENT_LIMITS:
+        return None, "unknown format"
+    if not re.fullmatch(r"[a-z0-9]{1,24}", typ):
+        return None, "unknown game"
+    if len(json.dumps(cfg)) > 2000:
+        return None, "settings too large"
+    players, seen = [], set()
+    for p in data.get("players") if isinstance(data.get("players"), list) else []:
+        pid = str(p.get("id", "")) if isinstance(p, dict) else ""
+        name = " ".join(str(p.get("name", "")).split())[:24] if isinstance(p, dict) else ""
+        if not re.fullmatch(r"[A-Za-z0-9:_-]{1,40}", pid) or not name or pid in seen:
+            return None, "bad player list"
+        seen.add(pid)
+        players.append({"id": pid, "name": name})
+    lo, hi = TOURNAMENT_LIMITS[fmt]
+    if not lo <= len(players) <= hi:
+        return None, "%d to %d players for this format" % (lo, hi)
+    cfg = {k: v for k, v in cfg.items() if k not in ("teams", "league", "starts", "tournament", "trainer")}
+    return {"id": uuid.uuid4().hex[:10], "name": season_name(data) or time.strftime("Tournament %d.%m.%Y"),
+            "type": typ, "cfg": cfg, "format": fmt, "players": players, "bullOff": bool(data.get("bullOff")),
+            "created": time.time()}, None
 
 
 def season_name(data):
@@ -634,6 +672,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, league_seasons())
         if what == "trainer":
             return self.send(200, read_json(TRAINER, {}) or {})
+        if what == "tournaments":
+            data = read_json(TOURNAMENTS, [])
+            return self.send(200, data if isinstance(data, list) else [])
         if what == "input":
             since = int(q.get("since", "0") or 0)
             with LOCK:
@@ -727,6 +768,16 @@ class Handler(BaseHTTPRequestHandler):
                                       "start": now, "end": None})
                 write_json(LEAGUE, lg)
             return self.send(200, lg)
+        if what == "tournaments":
+            t, err = tournament_def(data)
+            if err:
+                return self.send(400, {"error": err})
+            with LOCK:
+                lst = read_json(TOURNAMENTS, [])
+                lst = lst if isinstance(lst, list) else []
+                lst.append(t)
+                write_json(TOURNAMENTS, lst[-50:])
+            return self.send(200, t)
         if what == "input":
             with LOCK:
                 INPUT["seq"] += 1
@@ -780,6 +831,15 @@ class Handler(BaseHTTPRequestHandler):
                 all_prefs[parts[2]] = trainer_prefs(all_prefs.get(parts[2]), data if isinstance(data, dict) else {})
                 write_json(TRAINER, all_prefs)
             return self.send(200, all_prefs[parts[2]])
+        if what == "tournaments" and len(parts) > 2:
+            with LOCK:
+                lst = read_json(TOURNAMENTS, [])
+                hit = [t for t in lst if isinstance(t, dict) and t.get("id") == parts[2]]
+                if not hit:
+                    return self.send(404, {"error": "not found"})
+                hit[0]["name"] = season_name(data) or hit[0]["name"]
+                write_json(TOURNAMENTS, lst)
+            return self.send(200, hit[0])
         if what == "league" and len(parts) > 3 and parts[2] == "season":
             with LOCK:
                 lg = league_seasons()
@@ -800,6 +860,9 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:
             if what == "players" and len(parts) > 2:
                 write_json(PLAYERS, [p for p in read_json(PLAYERS, []) if p["id"] != parts[2]])
+                return self.send(200, {"ok": True})
+            if what == "tournaments" and len(parts) > 2:
+                write_json(TOURNAMENTS, [t for t in read_json(TOURNAMENTS, []) if isinstance(t, dict) and t.get("id") != parts[2]])
                 return self.send(200, {"ok": True})
             if what == "history" and len(parts) > 2:
                 write_history([r for r in read_history() if r.get("id") != parts[2]])

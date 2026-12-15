@@ -5,6 +5,16 @@ All notable changes. The section of a version is used as its GitHub release note
 
 Format: `## vX.Y.Z – YYYY-MM-DD`, newest first.
 
+## v1.14.0 – 2026-12-15
+
+Tournaments, and a screen that keeps the room up to date.
+
+- **Tournaments** (🏆 *Tournament* on the *Play* page): knockout, round robin, or groups followed by a knockout – for 3 to 32 players, computer opponents included. Pick the game and its settings, put the players in seed order (or *Draw lots*) and start. The tournament page shows the next match, the group tables and the bracket; *Play* starts a match, and its results screen offers *Play next match*. The top seeds get a bye when the numbers don't fit, group winners meet runners-up of another group, and two computer opponents can be played out at once. Optional bull-off before every match.
+- Results come from the saved games, like the league: undo a match or delete it in the statistics and the tournament follows. A drawn knockout match is played again; tournament games don't count for the league.
+- **Idle screen:** when nobody plays for a few minutes, the box's screen shows the clock, a running tournament, the latest results, the league table, the house records and who threw today. A tap or a dart in the board brings the playroom back. On by default after 3 minutes on the box's own screen, off on phones – ⚙ Settings → Visuals.
+- Finished games now also save the legs and sets won, so results read *3–1*.
+- A results reset in the hub also deletes the tournaments.
+
 ## v1.13.0 – 2026-12-15
 
 Better X01 hints, a fair start for mixed levels, and your personal bests.

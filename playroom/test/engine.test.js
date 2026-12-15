@@ -16,6 +16,8 @@ import { nextDrill, rateDrill, bobsExpected, prefsOf } from '../js/trainer.js';
 import { SkillCheck } from '../js/training.js';
 import { aimMap, aimAdvice } from '../js/aim.js';
 import { ppd } from '../js/skill.js';
+import { seedOrder, groupsOf, roundRobin, tournamentState, formatOk, playable } from '../js/tournament.js';
+import { idleSlides } from '../js/idle.js';
 
 const P = (...names) => names.map((n, i) => ({ id: 'p' + i, name: n }));
 const results = [];
@@ -843,6 +845,94 @@ export function run() {
     const act = (k, darts) => ({ ts: noon - k * day, stats: { a: {} }, hist: { a: { T20: darts } }, players: [{ id: 'a' }] });
     eq('activity: today and the streak', activity([act(0, 30), act(0, 12), act(1, 9), act(2, 9), act(4, 9)], 'a', noon), { today: 42, streak: 3, active: true, best: 3 });
     eq('activity: the streak holds until tonight', activity([act(1, 9), act(2, 9)], 'a', noon), { today: 0, streak: 2, active: false, best: 2 });
+  }
+
+  // ---------------- tournaments
+  {
+    eq('tournament: seed order', [seedOrder(4), seedOrder(8)], [[1, 4, 2, 3], [1, 8, 4, 5, 2, 7, 3, 6]]);
+    const ids = (n) => Array.from({ length: n }, (_, k) => 'p' + (k + 1));
+    eq('tournament: snake groups', groupsOf(ids(8)), [['p1', 'p4', 'p5', 'p8'], ['p2', 'p3', 'p6', 'p7']]);
+    eq('tournament: group sizes', [12, 23, 24, 32].map((n) => groupsOf(ids(n)).map((g) => g.length)), [[3, 3, 3, 3], [5, 6, 6, 6], [3, 3, 3, 3, 3, 3, 3, 3], [4, 4, 4, 4, 4, 4, 4, 4]]);
+    const rr5 = roundRobin(ids(5)), pairs = rr5.flat().map((p) => [...p].sort().join('-'));
+    eq('tournament: round robin plays everyone once', [rr5.length, pairs.length, new Set(pairs).size, rr5.every((r) => new Set(r.flat()).size === r.flat().length)], [5, 10, 10, true]);
+    eq('tournament: format limits', [formatOk('ko', 3), formatOk('rr', 11), formatOk('groups', 5), formatOk('groups', 6)], [true, false, false, true]);
+
+    const T = (format, n, extra = {}) => ({ id: 't1', format, cfg: { legs: 2 }, players: ids(n).map((id) => ({ id, name: id })), ...extra });
+    let ts = 0;
+    const rec = (key, a, b, winner, la = 2, lb = 0, extra = {}) => ({ id: 'h' + (++ts), ts, cfg: { tournament: { id: 't1', match: key } }, winner,
+      players: [{ id: a }, { id: b }], score: { [a]: { legs: la, sets: 0 }, [b]: { legs: lb, sets: 0 } }, ...extra });
+    // knockout, 5 players: bracket of 8, seeds 1–3 have a bye
+    let H = [];
+    let st = tournamentState(T('ko', 5), H);
+    eq('ko: byes for the top seeds', st.rounds[0].map((m) => [m.a, m.b, m.bye]), [['p1', null, true], ['p4', 'p5', false], ['p2', null, true], ['p3', null, true]]);
+    eq('ko: first match to play', [st.next.key, st.total, st.played], ['k0-1', 4, 0]);
+    H.push(rec('k0-1', 'p4', 'p5', 'p5', 1, 2));
+    st = tournamentState(T('ko', 5), H);
+    eq('ko: the winner goes on', [st.rounds[1][0].a, st.rounds[1][0].b, st.next.key], ['p1', 'p5', 'k1-0']);
+    H.push(rec('k1-0', 'p1', 'p5', 'p1'), rec('k1-1', 'p2', 'p3', 'p3', 1, 2));
+    H.push(rec('k2-0', 'p1', 'p3', 'p3', 0, 2));
+    st = tournamentState(T('ko', 5), H);
+    eq('ko: champion and places', [st.done, st.champion, st.places], [true, 'p3', [{ place: 1, ids: ['p3'] }, { place: 2, ids: ['p1'] }, { place: 3, ids: ['p5', 'p2'] }, { place: 5, ids: ['p4'] }]]);
+    eq('ko: score of a match', st.rounds[1][1].result.score, [1, 2]);
+    // an earlier result changes: later results with other players no longer count
+    H = H.filter((r) => r.cfg.tournament.match !== 'k0-1').concat(rec('k0-1', 'p4', 'p5', 'p4'));
+    st = tournamentState(T('ko', 5), H);
+    eq('ko: a changed result clears what followed', [st.rounds[1][0].b, st.rounds[1][0].winner, st.next.key, st.done], ['p4', null, 'k1-0', false]);
+    // a draw in the knockout: play again
+    st = tournamentState(T('ko', 3), [rec('k0-1', 'p2', 'p3', null, 0, 0)]);
+    eq('ko: a draw is played again', [st.rounds[0][1].result.winner, playable(st.rounds[0][1]), st.next.key], [null, true, 'k0-1']);
+    eq('ko: partial and other tournaments do not count', tournamentState(T('ko', 3), [rec('k0-1', 'p2', 'p3', 'p2', 2, 0, { partial: true }),
+      { ...rec('k0-1', 'p2', 'p3', 'p2'), cfg: { tournament: { id: 'x', match: 'k0-1' } } }]).played, 0);
+
+    // round robin, 4 players
+    st = tournamentState(T('rr', 4), []);
+    eq('rr: 6 matches, 3 rounds', [st.total, st.groups[0].rounds.length, playable(st.next)], [6, 3, true]);
+    H = st.matches.map((m) => {
+      const w = [m.a, m.b].sort()[0];                 // the lower number always wins
+      return rec(m.key, m.a, m.b, w, w === m.a ? 2 : 1, w === m.a ? 1 : 2);
+    });
+    st = tournamentState(T('rr', 4), H);
+    eq('rr: table and champion', [st.done, st.champion, st.groups[0].table.map((r) => [r.id, r.pts, r.lf, r.la]), st.places.map((p) => p.place)],
+      [true, 'p1', [['p1', 6, 6, 3], ['p2', 4, 5, 4], ['p3', 2, 4, 5], ['p4', 0, 3, 6]], [1, 2, 3, 4]]);
+    // three level on points and legs: shared place
+    const T3 = T('rr', 3);
+    st = tournamentState(T3, []);
+    const circle = { 'p1|p2': 'p1', 'p2|p3': 'p2', 'p1|p3': 'p3' };
+    H = st.matches.map((m) => {
+      const w = circle[[m.a, m.b].sort().join('|')];
+      return rec(m.key, m.a, m.b, w, w === m.a ? 2 : 1, w === m.a ? 1 : 2);
+    });
+    st = tournamentState(T3, H);
+    eq('rr: a circle of results shares first place', st.places, [{ place: 1, ids: ['p1', 'p2', 'p3'] }]);
+    eq('rr: a draw gives a point each', tournamentState(T('rr', 3), [rec('g0/p1/p2', 'p1', 'p2', null, 0, 0)]).groups[0].table.slice(0, 2).map((r) => [r.id, r.pts, r.drawn]),
+      [['p1', 1, 1], ['p2', 1, 1]]);
+
+    // groups + knockout: 8 players, 2 groups, A1 v B2 and B1 v A2 in the semi-finals
+    st = tournamentState(T('groups', 8), []);
+    eq('groups: placeholders until the groups are done', [st.groups.length, st.rounds[0].map((m) => [m.la, m.lb]), st.total], [2, [['A1', 'B2'], ['B1', 'A2']], 12 + 3]);
+    H = st.matches.filter((m) => m.group !== undefined).map((m) => {
+      const w = [m.a, m.b].sort()[0];
+      return rec(m.key, m.a, m.b, w);
+    });
+    st = tournamentState(T('groups', 8), H);
+    eq('groups: then the qualifiers', [st.groups.map((g) => g.table.slice(0, 2).map((r) => r.id)), st.rounds[0].map((m) => [m.a, m.b]), st.next.key],
+      [[['p1', 'p4'], ['p2', 'p3']], [['p1', 'p3'], ['p2', 'p4']], 'k0-0']);
+    H.push(rec('k0-0', 'p1', 'p3', 'p1'), rec('k0-1', 'p2', 'p4', 'p4'), rec('k1-0', 'p1', 'p4', 'p4'));
+    st = tournamentState(T('groups', 8), H);
+    eq('groups: places of everyone', st.places, [{ place: 1, ids: ['p4'] }, { place: 2, ids: ['p1'] }, { place: 3, ids: ['p3', 'p2'] }, { place: 5, ids: ['p5', 'p8', 'p6', 'p7'] }]);
+  }
+
+  // ---------------- idle screen
+  {
+    const now = new Date(2026, 11, 15, 20).getTime() / 1000;
+    const g = (ts, extra = {}) => ({ id: 'h' + ts, ts, type: 'x01', title: 'X01', stype: 'x01', cfg: { start: 501 }, players: [{ id: 'a', name: 'Anna' }, { id: 'b', name: 'Ben' }], winner: 'a',
+      stats: { a: { highVisit: 140, highCo: 80, bestLeg: 18, start: 501, darts: 40, avg: 70 }, b: { highVisit: 180, darts: 40, avg: 60 } }, hist: { a: { T20: 40 }, b: { T20: 40 } }, ...extra });
+    const S = idleSlides({ history: [g(now - 3600), g(now - 7200, { training: true, players: [{ id: 'a', name: 'Anna' }], stats: { a: {} } })], players: [{ id: 'a', name: 'Anna' }, { id: 'b', name: 'Ben' }], now });
+    eq('idle: slides with data', S.map((x) => x.kind), ['clock', 'results', 'records', 'today']);
+    eq('idle: recent results without training', S[1].items.length, 1);
+    eq('idle: house records', S[2].items.filter((r) => r.id === 'visit').map((r) => [r.name, r.v]), [['Ben', 180]]);
+    eq('idle: today', S[3].items.map((r) => [r.name, r.today]), [['Anna', 80], ['Ben', 40]]);
+    eq('idle: nothing yet – the clock only', idleSlides({ history: [], players: [], now }).map((x) => x.kind), ['clock']);
   }
 
   const failed = results.filter((r) => !r.ok);

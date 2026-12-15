@@ -319,8 +319,30 @@ def test_playroom():
         except urllib.error.HTTPError as e:
             return e.code, {}
 
+    def send(method, p, body=None):
+        req = urllib.request.Request(base + p, data=None if body is None else json.dumps(body).encode(), method=method,
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read())
+
     try:
         wait_for(lambda: _up(base), 10)
+        # tournaments: kept as made, checked on the way in
+        three = [{"id": "a1", "name": " Anna "}, {"id": "b2", "name": "Ben"}, {"id": "bot:club:1", "name": "Club Bot"}]
+        code, T = post("tournaments", {"name": " Cup ", "type": "x01", "format": "ko", "bullOff": 1, "players": three,
+                                       "cfg": {"start": 501, "teams": 2, "league": True}})
+        eq("tournament: created", (code, T.get("name"), T.get("cfg"), T.get("bullOff"), T.get("players", [{}])[0].get("name"),
+                                   len(get("tournaments"))), (200, "Cup", {"start": 501}, True, "Anna", 1))
+        eq("tournament: refused", [post("tournaments", body)[0] for body in (
+            {"type": "x01", "format": "ko", "players": three[:2]},
+            {"type": "x01", "format": "swiss", "players": three},
+            {"type": "x01", "format": "ko", "players": three[:2] + three[:1]},
+            {"type": "../x", "format": "ko", "players": three},
+            {"type": "x01", "format": "groups", "players": three})], [400] * 5)
+        send("PUT", "tournaments/" + T["id"], {"name": "Winter Cup"})
+        eq("tournament: renamed", get("tournaments")[0]["name"], "Winter Cup")
+        send("DELETE", "tournaments/" + T["id"])
+        eq("tournament: deleted", get("tournaments"), [])
         eq("playroom: websocket live", wait_for(lambda: get("board").get("live") is True, 8), True)
         st = get("board")
         # a dart via the websocket wakes a waiting long-poll at once

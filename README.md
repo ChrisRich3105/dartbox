@@ -40,7 +40,7 @@
 | | |
 |---|---|
 | **Hub** – `http://dartbox.local/` | One page for everything: open Autodarts, the board manager or the local playroom, control what the box's screen shows from your phone, WiFi setup, updates. |
-| **Local playroom** – `http://dartbox.local:8081/` | X01, Cricket (both also in teams), Around the Clock, Shanghai, Killer, Halve-It, Count Up, Baseball, Gotcha, Golf, Scram, Nine Lives + training (Bob's 27, doubles, checkouts, target practice, …) with per-player statistics, a personal trainer for every player and an Elo league table. Works offline. |
+| **Local playroom** – `http://dartbox.local:8081/` | X01, Cricket (both also in teams), Around the Clock, Shanghai, Killer, Halve-It, Count Up, Baseball, Gotcha, Golf, Scram, Nine Lives + training (Bob's 27, doubles, checkouts, target practice, …) with per-player statistics, a personal trainer for every player, an Elo league table and tournaments. Works offline. |
 | **WiFi setup hotspot** | No known network? The box opens `Dartbox-xxxx`; your phone shows the setup page automatically. |
 | **Kiosk mode** | With a monitor: fullscreen browser, no desktop, a 🎯 button to get back to the hub. |
 | **Reset without keyboard** | Power button 3× = setup mode, 5× = forget all WiFi, or a USB stick. |
@@ -199,7 +199,7 @@ sudo reboot
 | **Home** | Tiles for *Autodarts*, *Board manager* and *Local playroom*. On a phone, **Show on the dartbox screen** switches what the monitor shows (Autodarts / board manager / playroom / hub / reload). |
 | **Board** | The Autodarts board manager (cameras, calibration). |
 | **Network** | Cable and WiFi at a glance: addresses, gateway, DNS, WiFi signal (dBm), band, channel and speed, cable link speed. **Data used by the box** – today, yesterday, this month, last 30 days, live rate and a chart per day (30 days) or hour (48 hours). Connect to a WiFi, setup mode, forget all networks. **IP settings** per connection: automatic (DHCP) or a fixed address, own DNS servers, IPv6 on/off – a change to the active connection must be confirmed within 2 minutes, otherwise the old settings come back by themselves. Option: **switch WiFi off while a cable is connected**. **Display on the cable port:** share the box's WiFi internet over its network port, so a display (or any device) without WiFi can be plugged straight into the box – it gets an address by DHCP, opens the hub at `http://10.43.0.1/` and reaches Autodarts through the box. |
-| **System** | Installed version, updates with release notes, rollback. **Reset:** delete results and statistics (game history, league), players, the data-usage counter – and for a complete wipe the backups too. Type `RESET` to confirm; a backup is made first, so *Undo* brings everything back (unless the backups were deleted). |
+| **System** | Installed version, updates with release notes, rollback. **Reset:** delete results and statistics (game history, league, tournaments), players, the data-usage counter – and for a complete wipe the backups too. Type `RESET` to confirm; a backup is made first, so *Undo* brings everything back (unless the backups were deleted). |
 
 On the box's own screen, every page has a small **🎯** button bottom-left that brings you back to the hub (on the playroom, use the *Hub* link at the top instead – the 🎯 would cover the keypad).
 
@@ -267,6 +267,15 @@ Everything can be switched off in **⚙ Settings** (per device, so the box's scr
 - **Table:** rating, last change, games, wins–losses, win %, form (last five), winning streaks and the X01 average. Below it a rating chart over the season, **duos** (best partnerships) and **rivalries** (head-to-head records), and the latest league games.
 - **Month:** pick a month for its awards – *Player of the month* (most rating gained), best average, most 180s, highest checkout, most games, best duo – and a monthly table.
 - **Seasons (reset):** *Start a new season* puts every rating back to 1000. Past seasons stay viewable with their champion, and no game is deleted. Deleting a wrong record in the statistics recalculates the table.
+
+**Tournaments** (🏆 *Tournament* on the *Play* page) – for 3 to 32 players, people and computer opponents:
+
+- **Formats:** *Knockout* (lose once and you are out; when the numbers don't fit, the top seeds get a bye into round 2), *Round robin* (everyone plays everyone: a win is 2 points, a draw 1, then legs, then the games among the players level) and *Groups + knockout* (2, 4 or 8 groups dealt like a snake by seed; the top two of each group go into a knockout where group winners meet runners-up of another group).
+- **Set-up:** any match game with its settings, the players in seed order (↑ ↓, or *Draw lots*) and an optional bull-off before every match – otherwise the higher seed throws first.
+- **Playing it:** the tournament page shows the next match, the group tables and the bracket; *Play* starts a match, its results screen offers *Play next match*. A match between two computer opponents can be played out at once (*Quick result*). Running tournaments are listed on the *Play* page.
+- **Always right:** results come from the saved games, like the league table – undo a match on its results screen or delete it in the statistics, and the bracket follows. A drawn knockout match is played again. Tournament games don't count for the league.
+
+**Idle screen** – when nobody plays for a few minutes, the box's screen shows the clock, a running tournament, the latest results, the league table, the house records and who threw today, one after the other. A tap or a dart in the board brings the playroom back. On by default after 3 minutes on the box's own screen, off on phones and laptops (⚙ Settings → Visuals; *Show now* to try it).
 
 **Personal bests** – highest visit, highest checkout, best 501 leg, best match average (30+ darts), best Cricket MPR, Bob's 27, fastest Around the Clock, JDC, 121 ladder, skill check and Count Up, each with its date on the statistics page. Beat your highest visit, checkout or best leg and the playroom celebrates on the spot (and the caller says so); the results screen lists every new best of the game against the old one.
 

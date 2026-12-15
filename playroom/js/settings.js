@@ -1,6 +1,8 @@
 // Per-device presentation settings (sounds, effects, board view). Stored in localStorage,
 // so the box's screen and a phone can be set up differently.
 const KEY = 'pr.settings';
+// the box's own screen (kiosk) shows the idle screen by default; phones and laptops do not
+const kiosk = typeof location !== 'undefined' && ['localhost', '127.0.0.1'].includes(location.hostname);
 const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export const DEFAULTS = {
@@ -17,6 +19,7 @@ export const DEFAULTS = {
   boardView: true,      // dartboard next to the scoreboard (wide screens)
   boardOnSmall: false,  // also on narrow screens (phones)
   showTargets: true,    // highlight what to aim for on the board
+  idle: kiosk ? 3 : 0,  // idle screen after this many minutes without a game or a tap; 0 = never
 };
 
 export const DESCRIPTIONS = [
@@ -40,6 +43,7 @@ export const DESCRIPTIONS = [
     ['boardView', 'Dartboard view', 'A dartboard next to the scoreboard showing this turn\'s darts.'],
     ['boardOnSmall', 'Dartboard on phones', 'Also show the dartboard on narrow screens.'],
     ['showTargets', 'Show targets', 'Highlight what to aim for: checkout route, cricket numbers, training target.'],
+    ['idle', 'Idle screen', 'When nobody plays for a while, the screen shows the latest results, tables, a running tournament and the house records. A tap or a dart brings the playroom back.', 'idle'],
   ]],
 ];
 

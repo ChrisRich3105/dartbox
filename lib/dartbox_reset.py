@@ -1,7 +1,7 @@
 """Resetting the box's own data (hub -> System -> Reset, `dartbox-ctl reset`).
 
 Parts that can be reset:
-  results   game history, league seasons and tables, the running game   (playroom)
+  results   game history, league seasons and tables, tournaments, the running game (playroom)
   players   remembered player names                                     (playroom)
   traffic   the data-usage counter of the Network tab  (owned by dartbox-netmgr: done by request)
   backups   update and reset backups - they hold copies of names and results; needed for a
@@ -23,7 +23,7 @@ from dartbox_common import STATE_DIR, submit_request
 PLAYROOM = os.environ.get("DARTBOX_PLAYROOM_DATA", os.path.join(STATE_DIR, "playroom"))
 BACKUPS = os.path.join(STATE_DIR, "backups")
 PARTS = ("results", "players", "traffic", "backups")
-RESULT_FILES = ("history.jsonl", "league.json", "active.json", "trainer.json")
+RESULT_FILES = ("history.jsonl", "league.json", "active.json", "trainer.json", "tournaments.json")
 PLAYER_FILES = ("players.json",)
 RESET_TAG = "-before-reset.tar.gz"
 UNDO_TAG = "-before-undo.tar.gz"

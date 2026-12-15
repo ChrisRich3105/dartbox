@@ -19,6 +19,9 @@ import { assess, progress, improvement, pHit, avgOf, MIN_DARTS } from './skill.j
 import { nextDrill, rateDrill, prefsOf, goalProgress, LEVELS, MINUTES, FOCUS, CHECK_EVERY, DAILY_GOALS } from './trainer.js';
 import { computeLeague, lineup, stakes, monthStats, leagueMonths, nextFour, LEAGUE_TYPES, START, NEW_GAMES } from './league.js';
 
+import { FORMATS, LIMITS, MAX_PLAYERS, formatOk, defaultFormat, tournamentState, playable, roundName } from './tournament.js';
+import { idleSlides, SLIDE_MS, IDLE_CHOICES } from './idle.js';
+
 const ALL = [...GAMES, ...TRAININGS];
 const BY_ID = Object.fromEntries(ALL.map((G) => [G.id, G]));
 const $app = document.getElementById('app');
@@ -251,26 +254,33 @@ function bestsBox() {
     `<li><b>${esc(b.name)}</b> – ${esc(t(RECORD_BY_ID[b.id].label))}: <b>${fmtRecord(b.id, b.v)}</b> <span class="mut">(${t('before: {v}', { v: fmtRecord(b.id, b.prev) })})</span></li>`).join('')}</ul></div>`;
 }
 
-async function saveHistory(partial) {
-  const G = game.constructor, s = game.s;
-  if (lastHistoryId) { await api.send('DELETE', 'history/' + lastHistoryId); lastHistoryId = null; }
+/** the history record of game g (see the server's /api/history) */
+function historyRecord(g, partial) {
+  const G = g.constructor, s = g.s;
   // players are always the people (the server filters history by them); teams add who played with whom
-  const people = game.people.map((p) => ({ id: p.id, name: p.name }));
+  const people = g.people.map((p) => ({ id: p.id, name: p.name }));
   const won = s.winner !== null && s.winner !== undefined;
-  const ids = (i) => (game.teamMode ? s.players[i].members.map((k) => people[k].id) : [s.players[i].id]);
-  const rec = {
-    type: G.id, stype: G.stype, title: G.title, training: !!G.training, partial, cfg: game.cfg,
-    ...(game.cfg.league ? { league: true } : {}),
+  const ids = (i) => (g.teamMode ? s.players[i].members.map((k) => people[k].id) : [s.players[i].id]);
+  return {
+    type: G.id, stype: G.stype, title: G.title, training: !!G.training, partial, cfg: g.cfg,
+    ...(g.cfg.league ? { league: true } : {}),
     players: people,
-    winner: won && !game.teamMode ? s.players[s.winner].id : null,
+    winner: won && !g.teamMode ? s.players[s.winner].id : null,
     ranking: (s.ranking || []).flatMap(ids),
     // finishing place per person (team mates share their team's); players still undecided are left out
     ...(s.places ? { places: Object.fromEntries(s.places.flatMap((pl, i) => (pl === null ? [] : ids(i).map((pid) => [pid, pl])))) } : {}),
-    stats: Object.fromEntries(people.map((p, k) => [p.id, game.summary(k)])),
+    stats: Object.fromEntries(people.map((p, k) => [p.id, g.summary(k)])),
     hist: Object.fromEntries(people.map((p, k) => [p.id, (s.hist && s.hist[k]) || {}])),
     pos: Object.fromEntries(people.map((p, k) => [p.id, (s.pos && s.pos[k]) || []])),
-    ...(game.teamMode ? { teams: s.players.map((_, i) => ids(i)), winners: won ? ids(s.winner) : [] } : {}),
+    // legs and sets won (a tournament shows "3–1")
+    ...(g.teamMode || G.training ? {} : { score: Object.fromEntries(s.players.map((p, i) => [p.id, { legs: s.legsWon[i], sets: s.setsWon[i] }])) }),
+    ...(g.teamMode ? { teams: s.players.map((_, i) => ids(i)), winners: won ? ids(s.winner) : [] } : {}),
   };
+}
+
+async function saveHistory(partial) {
+  const rec = historyRecord(game, partial);
+  if (lastHistoryId) { await api.send('DELETE', 'history/' + lastHistoryId); lastHistoryId = null; }
   const r = await api.send('POST', 'history', rec);
   lastHistoryId = r.id || null;
 }
@@ -500,6 +510,7 @@ async function pollBoard() {
     board.seq = st.live && Number.isFinite(st.seq) ? st.seq : null;
     if (st.live) wait = 0;
     board.st = st;
+    idleBoard(st);
     if (isTakeout(st)) { if (!board.takeoutSince) board.takeoutSince = Date.now(); } else board.takeoutSince = 0;
     if (!game) { board.seen = null; return; }
     if (!st.ok) { board.gap = true; return; }                          // keep the count: darts thrown meanwhile still count
@@ -580,10 +591,10 @@ function route() {
   remoteLast = ''; lastGameHTML = '';
   translateStatic();
   document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('active',
-    a.dataset.nav === page || (a.dataset.nav === 'home' && ['home', 'setup', 'game', 'remote'].includes(page))));
+    a.dataset.nav === page || (a.dataset.nav === 'home' && ['home', 'setup', 'game', 'remote', 'tournament'].includes(page))));
   $app.className = page === 'game' || page === 'remote' ? 'full' : '';
   ({ home: renderHome, setup: () => renderSetup(parts[1]), game: renderGame, remote: renderRemote,
-     stats: () => renderStats(parts[1]), league: () => renderLeague(parts[1]), trainer: () => renderTrainer(parts[1]), players: renderPlayers, settings: renderSettings }[page] || renderHome)();
+     stats: () => renderStats(parts[1]), league: () => renderLeague(parts[1]), tournament: () => renderTournaments(parts[1]), trainer: () => renderTrainer(parts[1]), players: renderPlayers, settings: renderSettings }[page] || renderHome)();
 }
 window.addEventListener('hashchange', route);
 
@@ -607,11 +618,12 @@ async function renderHome() {
   if (hint !== null) banner += `<div class="card resume" id="apphint"><div class="grow">📲 <b>${t('Put the playroom on your home screen')}</b>${hint ? `<br><span class="mut">${esc(hint)}</span>` : ''}</div>
     ${installEvt ? `<button id="apphint-install" class="primary">${t('Install')}</button>` : ''}<button id="apphint-close" class="ghost" aria-label="${t('Close')}">✕</button></div>`;
   const tiles = (list) => list.map((G) => `<a class="tile" href="#/setup/${G.id}"><b>${esc(tr(G.title))}</b><span>${esc(tr(G.desc))}</span></a>`).join('');
-  $app.innerHTML = `${banner}
-    <h2>${t('Games')}</h2><div class="grid">${tiles(GAMES)}</div>
+  $app.innerHTML = `${banner}<div id="hometour"></div>
+    <h2>${t('Games')}</h2><div class="grid">${tiles(GAMES)}<a class="tile tourtile" href="#/tournament"><b>🏆 ${t('Tournament')}</b><span>${t('Knockout, round robin or groups for 3 to 32 players – the box keeps the bracket.')}</span></a></div>
     <h2>${t('Training')}</h2><div class="grid">${tiles(TRAININGS)}</div>
     <footer class="about" id="about"></footer>`;
   renderAbout();
+  homeTournaments();
   const tk = document.getElementById('takeover');
   if (tk) tk.onclick = () => { const g = restoreGame(active.game); if (g) { hostGame(g); location.hash = '#/game'; } };
   const hc = document.getElementById('apphint-close');
@@ -979,19 +991,21 @@ function renderResults() {
       }).join('')}</ul>
       <div class="row" style="margin-top:14px">
         ${game.canPlayOn() ? `<button id="playon" class="primary">${t('Play on for place {n}', { n: nextPlace })}</button>` : ''}
-        <button id="rematch" class="primary">${G.training ? t('Again') : t('Rematch')}</button>
-        <a href="#/setup/${G.id}"><button>${t('Change settings')}</button></a>
+        ${game.cfg.tournament ? '' : `<button id="rematch" class="primary">${G.training ? t('Again') : t('Rematch')}</button>
+        <a href="#/setup/${G.id}"><button>${t('Change settings')}</button></a>`}
         <button id="undoLast" class="ghost">${t('↶ Undo last dart')}</button>
         <button id="home" class="ghost">${t('Done')}</button>
       </div>
       ${open >= 2 ? `<p class="mut">${t('Places marked – are not played out. Play on to decide them, or leave them open: in the league only the decided places count.')}</p>` : ''}
       <p class="mut">${t('Results are saved to the statistics.')}</p>
     </div>
+    ${game.cfg.tournament ? `<div id="tourbox" class="card tour-box" style="max-width:760px;margin:12px auto 0"></div>` : ''}
     ${bestsBox()}
     ${game.cfg.trainer ? `<div id="trainerbox" class="card tr-box" style="max-width:760px;margin:12px auto 0"></div>` : ''}
     ${game.cfg.league ? `<div id="leaguebox" class="card lg-box">${leagueBox.id === lastHistoryId && lastHistoryId ? leagueBox.html : ''}</div>` : ''}
     ${resultsVisuals()}`;
-  document.getElementById('rematch').onclick = () => {
+  const rm = document.getElementById('rematch');
+  if (rm) rm.onclick = () => {
     let players = s.players.length > 1 && !G.training ? [...s.players.slice(1), s.players[0]] : s.players;
     if (game.teamMode) {           // same teams, the next team starts
       const T = s.players.length;
@@ -1005,6 +1019,7 @@ function renderResults() {
   if (po) po.onclick = () => act(() => game.playOn(), { silent: true });
   if (game.cfg.league) fillLeagueBox();
   if (game.cfg.trainer) fillTrainerBox();
+  if (game.cfg.tournament) fillTourBox();
   document.getElementById('home').onclick = async () => { qualityFlush(); game = null; await api.send('DELETE', 'active'); location.hash = '#/'; };
 }
 
@@ -1461,6 +1476,438 @@ async function fillTrainerBox() {
   document.getElementById('trnext').onclick = () => startDrill(nd, person);
 }
 
+// ------------------------------------------------------------------ tournaments (tournament.js)
+// Every match is a normal 1 v 1 game with cfg.tournament = {id, match}; the bracket and the tables
+// are worked out from the history each time a page shows them.
+const TOUR_GAMES = () => GAMES.filter((G) => !G.training && G.minPlayers <= 2 && G.maxPlayers >= 2);
+const FORMAT_LABEL = { ko: 'Knockout', rr: 'Round robin', groups: 'Groups + knockout' };
+const FORMAT_DESC = {
+  ko: 'Lose once and you are out. When the numbers do not fit, the top seeds go straight into round 2.',
+  rr: 'Everyone plays everyone. A win is worth 2 points, a draw 1; then the legs decide.',
+  groups: 'Groups where everyone plays everyone, then the top two of each group play a knockout.',
+};
+const groupLetter = (gi) => String.fromCharCode(65 + gi);
+
+/** the game's settings as one line: "Start score: 501 · Check-out: Double out · …" */
+function cfgText(G, cfg) {
+  return G.settings.filter((st) => st.key !== 'teams').map((st) => {
+    const v = cfg[st.key] ?? st.default;
+    if ((st.key === 'sets' && +v <= 1) || (st.key === 'maxRounds' && !+v)) return '';     // nothing to tell
+    const o = st.options.find(([x]) => String(x) === String(v));
+    return o ? `${tr(st.label)}: ${tr(o[1])}` : '';
+  }).filter(Boolean).join(' · ');
+}
+
+async function tourData() {
+  const [list, hist] = await Promise.all([api.get('tournaments'), api.get('history')]);
+  return { list: Array.isArray(list) ? list.filter((T) => BY_ID[T.type]) : [], hist: Array.isArray(hist) ? hist : [] };
+}
+
+function tourPlayer(T, pid) {
+  const p = T.players.find((x) => x.id === pid) || { id: pid, name: '?' };
+  return pid.startsWith('bot:') ? { ...botPlayer(pid, t), name: p.name } : { id: p.id, name: p.name };
+}
+const bothBots = (m) => m.a.startsWith('bot:') && m.b.startsWith('bot:');
+
+function tourGame(T, m) {
+  const G = BY_ID[T.type];
+  return new G({ ...T.cfg, teams: 0, tournament: { id: T.id, match: m.key }, ...(T.bullOff ? { bullOff: true } : {}) },
+    [m.a, m.b].map((pid) => tourPlayer(T, pid)));
+}
+
+function playMatch(T, m) {
+  if (game && !game.s.matchOver && !confirm(t('A game is running here. Replace it?'))) return;
+  api.send('POST', 'players/touch', { ids: [m.a, m.b].filter((pid) => !pid.startsWith('bot:')) });
+  hostGame(tourGame(T, m));
+  prefetchNames();
+  if (location.hash === '#/game') route(); else location.hash = '#/game';     // from a results screen: same page, new game
+}
+
+/** two computer players: the whole match at once, saved like a played one */
+async function quickMatch(T, m) {
+  const g = tourGame(T, m);
+  for (let k = 0; !g.s.matchOver && k < 100000; k++) {
+    const s = g.s;
+    g.events = [];
+    if (s.legWinner !== null || s.visitClosed || (s.visit.length && g.botStop())) g.next();
+    else g.dart(botDart(g, g.botOf()));
+  }
+  if (!g.s.matchOver) { toast(t('Could not finish the match'), 'bad'); return; }
+  await api.send('POST', 'history', historyRecord(g, false));
+}
+
+/** name of a match side: a player, a group place ("A1") or "–" while open */
+function sideName(T, id, lab) {
+  if (id) return esc((T.players.find((p) => p.id === id) || {}).name || '?');
+  if (lab) return esc(t(lab[1] === '1' ? 'Winner group {g}' : 'Runner-up group {g}', { g: lab[0] }));
+  return '–';
+}
+const scoreText = (m) => (m.result && m.result.score ? `${m.result.score[0]}–${m.result.score[1]}` : m.result ? (m.result.winner ? '✓' : t('draw')) : '');
+
+/** one match as a line: names, score, a play button while it is open */
+function matchLine(T, m, buttons) {
+  const w = m.winner, open = playable(m);
+  const nm = (id, lab) => `<span class="${w && w === id ? 'win' : w ? 'lost' : ''}">${sideName(T, id, lab)}</span>`;
+  const drawKo = m.group === undefined && m.result && !m.winner;
+  return `<div class="t-match ${open ? 'open' : ''} ${m.bye ? 'bye' : ''}">
+    <div class="t-names">${nm(m.a, m.la)}<span class="t-score">${m.bye ? t('bye') : esc(scoreText(m)) || 'vs'}</span>${m.bye ? '' : nm(m.b, m.lb)}</div>
+    ${drawKo ? `<div class="mut"><small>${t('Draw – play it again')}</small></div>` : ''}
+    ${buttons && open ? `<div class="row"><button class="primary" data-tplay="${esc(m.key)}">${t('Play')}</button>${bothBots(m) ? `<button data-tquick="${esc(m.key)}">${t('Quick result')}</button>` : ''}</div>` : ''}
+  </div>`;
+}
+
+function groupTableHTML(T, g) {
+  return `<table class="lg-table t-table"><tr><th class="num">#</th><th>${t('Player')}</th><th class="num">${t('Games')}</th><th class="num">${t('W–L')}</th><th class="num opt">${t('Legs')}</th><th class="num">${t('Pts')}</th></tr>
+    ${g.table.map((r, k) => `<tr class="${g.done && k < 2 && T.format === 'groups' ? 'through' : ''}"><td class="num">${r.tied ? '' : k + 1}</td><td><b>${sideName(T, r.id)}</b></td>
+      <td class="num">${r.played}</td><td class="num">${r.won}–${r.lost}${r.drawn ? `–${r.drawn}` : ''}</td><td class="num opt">${r.lf}:${r.la}</td><td class="num"><b>${r.pts}</b></td></tr>`).join('')}</table>`;
+}
+
+function bracketHTML(T, st, buttons) {
+  const R = st.rounds;
+  return `<div class="t-bracket">${R.map((round, r) => `<div class="t-round"><h4>${t(roundName(r, R.length).replace(/\d+/, '{n}'), { n: r + 1 })}</h4>
+    ${round.map((m) => matchLine(T, m, buttons)).join('')}</div>`).join('')}</div>`;
+}
+
+const placesHTML = (T, st) => `<ol class="t-places">${st.places.map((p) => `<li><span class="pos">${p.place}.</span> ${p.ids.map((id) => `<b>${sideName(T, id)}</b>`).join(', ')}</li>`).join('')}</ol>`;
+
+async function renderTournaments(id) {
+  if (id === 'new') return renderTourNew();
+  if (id) return renderTour(id);
+  let D;
+  try { D = await tourData(); } catch { D = { list: [], hist: [] }; }
+  const rows = D.list.map((T) => ({ T, st: tournamentState(T, D.hist) })).reverse();
+  const item = ({ T, st }) => `<a class="card t-item" href="#/tournament/${T.id}"><div class="grow"><b>${esc(T.name)}</b>
+      <div class="mut">${esc(tr(BY_ID[T.type].title))} · ${t(FORMAT_LABEL[T.format])} · ${t('{n} players', { n: T.players.length })}</div></div>
+      <div class="mut">${st.done ? `🏆 ${sideName(T, st.champion)}` : t('{p} of {n} matches', { p: st.played, n: st.total })}</div></a>`;
+  const running = rows.filter((x) => !x.st.done), done = rows.filter((x) => x.st.done);
+  $app.innerHTML = `<div class="row spread"><h1>🏆 ${t('Tournaments')}</h1><a href="#/tournament/new"><button class="primary">${t('New tournament')}</button></a></div>
+    ${running.length ? running.map(item).join('') : `<p class="mut">${t('No tournament running. Start one for 3 to 32 players – knockout, round robin or groups with a knockout.')}</p>`}
+    ${done.length ? `<h2>${t('Finished')}</h2>${done.map(item).join('')}` : ''}`;
+}
+
+async function renderTourNew() {
+  let players = [];
+  try { players = await api.get('players'); } catch { /* offline */ }
+  const known = new Map(players.map((p) => [p.id, p]));
+  const who = (pid) => known.get(pid) || botPlayer(pid, t);
+  const games = TOUR_GAMES();
+  let type = store.get('tour.type', 'x01');
+  if (!games.some((G) => G.id === type)) type = games[0].id;
+  let chosen = store.get('tour.players', []).filter((pid) => known.has(pid) || pid.startsWith('bot:'));
+  let format = null, name = '', bullOn = store.get('tour.bull', false);
+  const cfgs = {};
+  const cfgOf = (G) => cfgs[G.id] || (cfgs[G.id] = { ...Object.fromEntries(G.settings.map((st) => [st.key, st.default])), ...store.get('tour.cfg.' + G.id, {}) });
+
+  const draw = () => {
+    const G = BY_ID[type], cfg = cfgOf(G), n = chosen.length;
+    const fmts = FORMATS.filter((f) => formatOk(f, n));
+    if (!fmts.includes(format)) format = fmts.includes(defaultFormat(n)) ? defaultFormat(n) : fmts[0] || (n < 3 ? 'ko' : 'groups');
+    const fmtOk = fmts.includes(format);
+    const pool = players.filter((p) => !chosen.includes(p.id));
+    let plan = '';
+    if (fmtOk) {
+      const st = tournamentState({ id: '', format, players: chosen.map((id) => ({ id })) }, []);
+      const gs = st.groups && format === 'groups' ? t('{g} groups of {a}–{b}', { g: st.groups.length, a: Math.min(...st.groups.map((g) => g.ids.length)), b: Math.max(...st.groups.map((g) => g.ids.length)) }).replace(/(\d+)–\1\b/, '$1') + ' · ' : '';
+      plan = `<p class="mut">${gs}${t('{n} matches', { n: st.total })}</p>`;
+    }
+    $app.innerHTML = `<h1>🏆 ${t('New tournament')}</h1>
+      <div class="setup">
+        <div class="card">
+          <h3>${t('Players')} <span class="mut">(3–${MAX_PLAYERS})</span></h3>
+          <p class="mut" style="margin:0 0 6px">${t('The order is the seeding: number 1 and 2 can only meet in the final. Draw lots to mix it up.')}</p>
+          <ul class="plist">${chosen.map((pid, k) => `<li><span class="mut">${k + 1}.</span><span class="nm">${esc(who(pid).name)}</span>
+            <button data-up="${k}" ${k ? '' : 'disabled'}>↑</button><button data-dn="${k}" ${k < n - 1 ? '' : 'disabled'}>↓</button><button data-rm="${k}">✕</button></li>`).join('')
+            || `<li class="mut">${t('Tap names below to add players')}</li>`}</ul>
+          <div class="row" style="margin-top:8px"><button id="shuffle" ${n > 1 ? '' : 'disabled'}>${t('🔀 Draw lots')}</button></div>
+          <div class="pchips">${pool.map((p) => `<button class="pchip" data-add="${p.id}">+ ${esc(p.name)}</button>`).join('')}</div>
+          <form id="newp" class="row"><input type="text" id="newname" placeholder="${t('New player name')}" maxlength="24" autocomplete="off" style="flex:1"><button>${t('Add')}</button></form>
+          <h4 class="bothead">${t('Computer opponents')}</h4>
+          <div class="pchips">${BOT_LEVELS.map((l) => `<button class="pchip bot" data-bot="${l.id}">+ ${esc(t(l.name))} <small>⌀ ${l.avg}</small></button>`).join('')}</div>
+        </div>
+        <div class="card">
+          <h3>${t('Tournament')}</h3>
+          <div class="setting"><label>${t('Name')}</label><input type="text" id="tname" maxlength="40" value="${esc(name)}" placeholder="${esc(t('Tournament {d}', { d: new Date().toLocaleDateString(locale()) }))}"></div>
+          <div class="setting"><label>${t('Format')}</label><select id="tformat">${FORMATS.map((f) => `<option value="${f}" ${f === format ? 'selected' : ''} ${fmts.includes(f) ? '' : 'disabled'}>${t(FORMAT_LABEL[f])} (${LIMITS[f][0]}–${LIMITS[f][1]})</option>`).join('')}</select></div>
+          <p class="mut">${t(FORMAT_DESC[format])}</p>${plan}
+          <div class="setting"><label>${t('Game')}</label><select id="tgame">${games.map((g) => `<option value="${g.id}" ${g.id === type ? 'selected' : ''}>${esc(tr(g.title))}</option>`).join('')}</select></div>
+          ${G.settings.filter((st) => st.key !== 'teams').map((st) => `<div class="setting"><label>${esc(tr(st.label))}</label><select data-set="${st.key}">${
+            st.options.map(([v, l], k) => `<option value="${k}" ${String(v) === String(cfg[st.key]) ? 'selected' : ''}>${esc(tr(l))}</option>`).join('')}</select></div>`).join('')}
+          <label class="setrow"><div><b>🎯 ${t('Bull-off')}</b><div class="mut">${t('Before every match both throw one dart at the bull – the closest starts. Otherwise the higher seed starts.')}</div></div>
+            <input type="checkbox" class="switch" id="bullon" ${bullOn ? 'checked' : ''}></label>
+          <button id="create" class="primary" style="width:100%;margin-top:6px" ${fmtOk ? '' : 'disabled'}>${t('Start tournament')}</button>
+          ${fmtOk ? '' : `<p class="mut">${t('Choose {n} player(s).', { n: LIMITS[format].join('–') })}</p>`}
+        </div>
+      </div>`;
+    $app.querySelectorAll('[data-add]').forEach((b) => b.onclick = () => { if (chosen.length < MAX_PLAYERS) { chosen.push(b.dataset.add); draw(); } });
+    $app.querySelectorAll('[data-bot]').forEach((b) => b.onclick = () => {
+      if (chosen.length >= MAX_PLAYERS) return;
+      let k = 1;
+      while (chosen.includes(`bot:${b.dataset.bot}:${k}`)) k++;
+      chosen.push(`bot:${b.dataset.bot}:${k}`);
+      draw();
+    });
+    $app.querySelectorAll('[data-rm]').forEach((b) => b.onclick = () => { chosen.splice(+b.dataset.rm, 1); draw(); });
+    $app.querySelectorAll('[data-up]').forEach((b) => b.onclick = () => { const k = +b.dataset.up; [chosen[k - 1], chosen[k]] = [chosen[k], chosen[k - 1]]; draw(); });
+    $app.querySelectorAll('[data-dn]').forEach((b) => b.onclick = () => { const k = +b.dataset.dn; [chosen[k + 1], chosen[k]] = [chosen[k], chosen[k + 1]]; draw(); });
+    $app.querySelectorAll('[data-set]').forEach((el) => el.onchange = () => {
+      const st = G.settings.find((x) => x.key === el.dataset.set);
+      cfg[st.key] = st.options[+el.value][0];
+    });
+    document.getElementById('tname').oninput = (e) => { name = e.target.value; };
+    document.getElementById('tformat').onchange = (e) => { format = e.target.value; draw(); };
+    document.getElementById('tgame').onchange = (e) => { type = e.target.value; draw(); };
+    document.getElementById('bullon').onchange = (e) => { bullOn = e.target.checked; };
+    document.getElementById('shuffle').onclick = () => {
+      for (let k = chosen.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [chosen[k], chosen[j]] = [chosen[j], chosen[k]]; }
+      draw();
+    };
+    document.getElementById('newp').onsubmit = async (e) => {
+      e.preventDefault();
+      const nm = document.getElementById('newname').value.trim();
+      if (!nm) return;
+      const p = await api.send('POST', 'players', { name: nm });
+      if (!p.id) { toast(p.error || t('Could not add player'), 'bad'); return; }
+      if (!known.has(p.id)) { players.unshift(p); known.set(p.id, p); }
+      if (!chosen.includes(p.id) && chosen.length < MAX_PLAYERS) chosen.push(p.id);
+      draw();
+      document.getElementById('newname').focus();
+    };
+    document.getElementById('create').onclick = async () => {
+      store.set('tour.type', type); store.set('tour.cfg.' + type, cfg); store.set('tour.players', chosen); store.set('tour.bull', bullOn);
+      const r = await api.send('POST', 'tournaments', { name: name.trim(), type, cfg, format, bullOff: bullOn,
+        players: chosen.map((pid) => ({ id: pid, name: who(pid).name })) });
+      if (!r.id) { toast(r.error || t('Could not start the tournament'), 'bad'); return; }
+      location.hash = '#/tournament/' + r.id;
+    };
+  };
+  draw();
+}
+
+async function renderTour(id) {
+  let D;
+  try { D = await tourData(); } catch { toast(t('No connection to the box'), 'bad'); return; }
+  const T = D.list.find((x) => x.id === id);
+  if (!T) { location.hash = '#/tournament'; return; }
+  const G = BY_ID[T.type], st = tournamentState(T, D.hist);
+  const nx = st.next;
+  const nextCard = st.done
+    ? `<div class="card t-champ"><h2>🏆 ${t('{name} wins the tournament!', { name: sideName(T, st.champion) })}</h2>${placesHTML(T, st)}</div>`
+    : nx ? `<div class="card t-next"><h3>${t('Next match')}</h3>
+        <div class="t-vs"><b>${sideName(T, nx.a)}</b><span class="mut">vs</span><b>${sideName(T, nx.b)}</b></div>
+        <p class="mut">${nx.group !== undefined && T.format === 'groups' ? t('Group {g}', { g: groupLetter(nx.group) }) : nx.group === undefined ? t(roundName(nx.round, st.rounds.length).replace(/\d+/, '{n}'), { n: nx.round + 1 }) : ''}</p>
+        <div class="row"><button class="primary" data-tplay="${esc(nx.key)}">${t('Play')}</button>${bothBots(nx) ? `<button data-tquick="${esc(nx.key)}">${t('Quick result')}</button>` : ''}</div></div>`
+      : `<div class="card"><p class="mut" style="margin:0">${t('Waiting for the group games.')}</p></div>`;
+  const groups = st.groups ? st.groups.map((g, gi) => `<div class="card"><h3>${T.format === 'groups' ? t('Group {g}', { g: groupLetter(gi) }) : t('Table')}</h3>
+      ${groupTableHTML(T, g)}
+      <details ${g.done ? '' : 'open'}><summary class="mut">${t('Matches')} (${g.matches.filter((m) => m.result).length}/${g.matches.length})</summary>
+        <div class="t-list">${g.matches.map((m) => matchLine(T, m, true)).join('')}</div></details></div>`).join('') : '';
+  const bracket = st.rounds ? `<div class="card"><h3>${t('Knockout')}</h3>${bracketHTML(T, st, true)}</div>` : '';
+  $app.innerHTML = `<div class="row spread"><h1>🏆 ${esc(T.name)}</h1><a href="#/tournament"><button class="ghost">${t('All tournaments')}</button></a></div>
+    <p class="mut" style="margin-top:-8px">${esc(tr(G.title))} · ${esc(cfgText(G, T.cfg))}<br>${t(FORMAT_LABEL[T.format])} · ${t('{n} players', { n: T.players.length })}${T.bullOff ? ' · ' + t('Bull-off') : ''} · ${t('{p} of {n} matches', { p: st.played, n: st.total })}</p>
+    ${nextCard}
+    <div class="t-grid">${groups}</div>
+    ${bracket}
+    <div class="row" style="margin-top:14px"><button id="trename" class="ghost">${t('Rename')}</button><button id="tdelete" class="ghost">${t('Delete tournament')}</button></div>
+    <p class="mut"><small>${t('The matches are saved in the statistics like any game. Undo a match there (or with ↶ on its results screen) and the tournament follows.')}</small></p>`;
+  const byKey = Object.fromEntries(st.matches.map((m) => [m.key, m]));
+  $app.querySelectorAll('[data-tplay]').forEach((b) => b.onclick = () => playMatch(T, byKey[b.dataset.tplay]));
+  $app.querySelectorAll('[data-tquick]').forEach((b) => b.onclick = async () => { b.disabled = true; await quickMatch(T, byKey[b.dataset.tquick]); renderTour(id); });
+  document.getElementById('trename').onclick = async () => {
+    const nm = prompt(t('Name'), T.name);
+    if (nm === null || !nm.trim()) return;
+    await api.send('PUT', 'tournaments/' + T.id, { name: nm });
+    renderTour(id);
+  };
+  document.getElementById('tdelete').onclick = async () => {
+    if (!confirm(t('Delete this tournament? Its games stay in the statistics.'))) return;
+    await api.send('DELETE', 'tournaments/' + T.id);
+    location.hash = '#/tournament';
+  };
+}
+
+/** after a tournament match: what it means, and the way to the next one */
+const tourCheered = new Set();
+async function fillTourBox() {
+  await savePending;
+  const el = () => document.getElementById('tourbox');
+  if (!el() || !game || !game.cfg.tournament) return;
+  const ref = game.cfg.tournament;
+  let D;
+  try { D = await tourData(); } catch { return; }
+  const T = D.list.find((x) => x.id === ref.id);
+  if (!T || !el()) { if (el()) el().hidden = true; return; }
+  const st = tournamentState(T, D.hist), m = st.matches.find((x) => x.key === ref.match), nx = st.next;
+  let html = `<h3>🏆 ${esc(T.name)}</h3>`;
+  if (m && m.group === undefined && m.result && !m.winner) html += `<p>${t('A draw – this knockout match has to be played again.')}</p>`;
+  if (st.done) {
+    html += `<p><b>${t('{name} wins the tournament!', { name: sideName(T, st.champion) })}</b></p>${placesHTML(T, st)}`;
+    if (!tourCheered.has(T.id) && m && m.result) {
+      tourCheered.add(T.id);
+      setTimeout(() => { play('match'); celebrate(t('{name} wins the tournament!', { name: (T.players.find((p) => p.id === st.champion) || {}).name || '' }), 'win', { confetti: true, sub: T.name, ms: 3500 }); }, 3000);
+    }
+  } else if (nx) {
+    html += `<p>${t('Next match')}: <b>${sideName(T, nx.a)}</b> vs <b>${sideName(T, nx.b)}</b></p>`;
+  } else html += `<p class="mut">${t('{p} of {n} matches', { p: st.played, n: st.total })}</p>`;
+  html += `<div class="row">${!st.done && nx ? `<button class="primary" id="tnext">${t('Play next match')}</button>` : ''}<a href="#/tournament/${T.id}"><button>${t('Tournament')}</button></a></div>`;
+  el().innerHTML = html;
+  const b = document.getElementById('tnext');
+  if (b) b.onclick = () => { if (bothBots(nx)) { location.hash = '#/tournament/' + T.id; return; } game = null; playMatch(T, nx); };
+}
+
+/** running tournaments on the home page */
+async function homeTournaments() {
+  const el = document.getElementById('hometour');
+  if (!el) return;
+  let D;
+  try { D = await tourData(); } catch { return; }
+  const running = D.list.map((T) => ({ T, st: tournamentState(T, D.hist) })).filter((x) => !x.st.done).reverse();
+  if (!document.getElementById('hometour')) return;
+  el.innerHTML = running.map(({ T, st }) => `<div class="card resume"><div class="grow">🏆 <b>${esc(T.name)}</b> · <span class="mut">${t('{p} of {n} matches', { p: st.played, n: st.total })}</span>
+      ${st.next ? `<br><span class="mut">${t('Next match')}: ${sideName(T, st.next.a)} vs ${sideName(T, st.next.b)}</span>` : ''}</div>
+      <a href="#/tournament/${T.id}"><button class="primary">${t('Open')}</button></a></div>`).join('');
+}
+
+// ------------------------------------------------------------------ idle screen (idle.js)
+// After a few quiet minutes without a game (setting "Idle screen"; on by default on the box's own
+// screen) a full-screen show cycles through the clock, a running tournament, the latest results,
+// the league table, the house records and today's darts. A tap, a key or a dart ends it; the tap
+// is used up by the idle screen, so nothing underneath gets pressed by it.
+const idle = { on: false, last: Date.now(), slides: [], k: 0, timer: null, clock: null, loaded: 0, throws: 0 };
+const IDLE_RELOAD_MS = 5 * 60000;
+for (const ev of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
+  addEventListener(ev, () => { idle.last = Date.now(); if (idle.on && ev === 'keydown') stopIdle(); }, { capture: true, passive: true });
+}
+
+function idleDue() {
+  const mins = +getSettings().idle || 0;
+  if (!mins || idle.on || document.hidden) return false;
+  if ((game && !game.s.matchOver) || page === 'remote' || boardPanel.open) return false;
+  return Date.now() - idle.last >= mins * 60000;
+}
+setInterval(() => { if (idleDue()) startIdle(); }, 5000);
+
+/** a dart in the board wakes the screen (pulling darts out does not) */
+function idleBoard(st) {
+  if (!idle.on) return;
+  const n = (st && st.throws ? st.throws.length : 0);
+  if (n > idle.throws) stopIdle(); else idle.throws = n;
+}
+
+async function idleLoad() {
+  let players = [], hist = [], lg = null, tours = [];
+  try {
+    [players, hist, lg, tours] = await Promise.all([api.get('players'), api.get('history'), api.get('league'), api.get('tournaments')]);
+  } catch { /* offline: the clock still runs */ }
+  const names = Object.fromEntries(players.map((p) => [p.id, p.name]));
+  let league = null;
+  try {
+    const seasons = (lg && lg.seasons) || [{ id: 's1', name: '', start: 0, end: null }];
+    league = computeLeague(hist, seasons[seasons.length - 1], names).table
+      .map((p) => ({ name: names[p.id] || p.name || '?', rating: Math.round(p.rating), games: p.games, wins: p.wins, losses: p.losses, provisional: p.provisional, rank: p.rank }));
+  } catch { league = null; }
+  const now = Date.now() / 1000;
+  const tournaments = (Array.isArray(tours) ? tours : []).filter((T) => BY_ID[T.type])
+    .map((T) => ({ T, st: tournamentState(T, hist) }))
+    .filter(({ T, st }) => !st.done || (st.played && now - Math.max(...hist.filter((r) => r.cfg && r.cfg.tournament && r.cfg.tournament.id === T.id).map((r) => r.ts || 0)) < 86400))
+    .slice(-2);
+  idle.slides = idleSlides({ history: hist, players, now, league, tournaments });
+  idle.loaded = Date.now();
+}
+
+async function startIdle() {
+  idle.on = true;
+  idle.k = 0;
+  idle.throws = board.st && board.st.throws ? board.st.throws.length : 0;
+  let el = document.getElementById('idle');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'idle';
+    el.onclick = () => stopIdle();
+    document.body.appendChild(el);
+  }
+  el.className = '';
+  el.hidden = false;
+  el.innerHTML = `<div class="idle-slide">${idleSlideHTML({ kind: 'clock', darts: 0, players: 0 })}</div>`;
+  await idleLoad();
+  if (!idle.on) return;
+  showIdleSlide();
+  clearInterval(idle.clock);
+  idle.clock = setInterval(() => { document.querySelectorAll('#idle [data-now]').forEach((x) => { x.textContent = clockText(x.dataset.now); }); }, 10000);
+}
+
+function stopIdle() {
+  if (!idle.on) return;
+  idle.on = false;
+  idle.last = Date.now();
+  clearTimeout(idle.timer); clearInterval(idle.clock);
+  const el = document.getElementById('idle');
+  if (!el) return;
+  el.className = 'leave';                      // fades out; still on top, so the tap ends here
+  setTimeout(() => { if (!idle.on) { el.hidden = true; el.innerHTML = ''; } }, 400);
+}
+
+async function showIdleSlide() {
+  clearTimeout(idle.timer);
+  if (!idle.on) return;
+  if (idle.k >= idle.slides.length) {
+    idle.k = 0;
+    if (Date.now() - idle.loaded > IDLE_RELOAD_MS) { await idleLoad(); if (!idle.on) return; }
+  }
+  const el = document.getElementById('idle'), sl = idle.slides[idle.k] || { kind: 'clock', darts: 0, players: 0 };
+  el.innerHTML = `${sl.kind === 'clock' ? '' : `<div class="idle-top"><span>🎯 Playroom</span><span data-now="time">${clockText('time')}</span></div>`}
+    <div class="idle-slide in">${idleSlideHTML(sl)}</div>
+    <div class="idle-foot"><span>${t('Tap the screen or throw a dart to play')}</span>
+      ${idle.slides.length > 1 ? `<span class="idle-dots">${idle.slides.map((_, k) => `<i class="${k === idle.k ? 'on' : ''}"></i>`).join('')}</span>` : ''}</div>`;
+  idle.k++;
+  idle.timer = setTimeout(showIdleSlide, SLIDE_MS);
+}
+
+function clockText(kind) {
+  const d = new Date();
+  return kind === 'date' ? d.toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' })
+    : d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+}
+
+function idleSlideHTML(sl) {
+  const when = (ts) => {
+    const d = new Date(ts * 1000), today = new Date().toDateString() === d.toDateString();
+    return today ? d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString(locale(), { day: 'numeric', month: 'numeric' });
+  };
+  switch (sl.kind) {
+    case 'clock':
+      return `<div class="idle-clock" data-now="time">${clockText('time')}</div><div class="idle-date" data-now="date">${esc(clockText('date'))}</div>
+        ${sl.darts ? `<p class="idle-sub">${t(sl.players === 1 ? 'Today: {n} darts from 1 player' : 'Today: {n} darts from {p} players', { n: sl.darts, p: sl.players })}</p>` : ''}
+        <p class="idle-brand">🎯 Playroom</p>`;
+    case 'tournament': {
+      const { T, st } = sl, G = BY_ID[T.type];
+      let body;
+      if (st.done) body = `<h3>🏆 ${t('{name} wins the tournament!', { name: sideName(T, st.champion) })}</h3>${placesHTML(T, st)}`;
+      else {
+        const nx = st.next;
+        const inGroups = st.groups && st.groups.some((g) => !g.done);
+        body = `${nx ? `<div class="idle-next">${t('Next match')}: <b>${sideName(T, nx.a)}</b> vs <b>${sideName(T, nx.b)}</b></div>` : ''}
+          ${inGroups || T.format === 'rr' ? `<div class="idle-groups">${st.groups.map((g, gi) => `<div>${T.format === 'groups' ? `<h4>${t('Group {g}', { g: groupLetter(gi) })}</h4>` : ''}${groupTableHTML(T, g)}</div>`).join('')}</div>`
+            : bracketHTML(T, st, false)}`;
+      }
+      return `<h2>🏆 ${esc(T.name)}</h2><p class="idle-sub">${esc(tr(G.title))} · ${t('{p} of {n} matches', { p: st.played, n: st.total })}</p>${body}`;
+    }
+    case 'results':
+      return `<h2>${t('Latest results')}</h2><table class="idle-table">${sl.items.map((r) => `<tr>
+        <td class="mut">${when(r.ts)}</td><td>${esc(tr(r.title))}${r.league ? ' 🏅' : ''}${r.tournament ? ' 🏆' : ''}</td>
+        <td>${r.names.map((n) => (n === r.winner ? `<b>${esc(n)}</b>` : esc(n))).join(' · ')}</td><td class="num">${esc(r.score)}</td></tr>`).join('')}</table>`;
+    case 'league':
+      return `<h2>🏅 ${t('League')}</h2><table class="idle-table">${sl.rows.map((p, k) => `<tr class="${p.provisional ? 'mut' : ''}">
+        <td class="num">${p.provisional ? '' : p.rank ?? k + 1}</td><td><b>${esc(p.name)}</b></td><td class="num"><b>${p.rating}</b></td><td class="num mut">${p.wins}–${p.losses}</td></tr>`).join('')}</table>`;
+    case 'records':
+      return `<h2>🏆 ${t('House records')}</h2><div class="idle-records">${sl.items.map((r) => `<div><span>${esc(t(r.label))}</span>
+        <b>${fmtRecord(r.id, r.v)}</b><span>${esc(r.name)} · ${new Date(r.ts * 1000).toLocaleDateString(locale())}</span></div>`).join('')}</div>`;
+    case 'today':
+      return `<h2>${t('Today at the board')}</h2><table class="idle-table">${sl.items.map((r) => `<tr><td><b>${esc(r.name)}</b></td>
+        <td class="num">${r.today ? t('{n} darts', { n: r.today }) : ''}</td><td class="num">${r.streak >= 2 ? `❤ ${t('{n} days in a row', { n: r.streak })}` : ''}</td></tr>`).join('')}</table>`;
+    default: return '';
+  }
+}
+
 // ------------------------------------------------------------------ league
 const locale = () => (getLang() === 'de' ? 'de-DE' : 'en-GB');
 const signed = (d) => `${d >= 0 ? '+' : '−'}${Math.abs(Math.round(d))}`;
@@ -1689,6 +2136,11 @@ function renderSettings() {
         <select data-lang="1">${LANG_CHOICES.map(([v, l]) => `<option value="${v}" ${st.lang === v ? 'selected' : ''}>${t(l)}</option>`).join('')}</select></div>`;
     }
     if (kind === 'callervoice') return callerVoiceRow(st);
+    if (kind === 'idle') {
+      return `<div class="setrow"><div><b>${t(labelText)}</b><div class="mut">${esc(t(desc))}</div></div>
+        <div class="voicepick"><select data-idle="1">${IDLE_CHOICES.map((m) => `<option value="${m}" ${+st.idle === m ? 'selected' : ''}>${m ? t('After {n} min', { n: m }) : t('Off')}</option>`).join('')}</select>
+        <button id="t-idle">${t('▶ Show now')}</button></div></div>`;
+    }
     if (kind === 'range') {
       return `<div class="setrow"><div><b>${t(labelText)}</b></div>
         <input type="range" min="0" max="1" step="0.05" value="${st[key]}" data-range="${key}"></div>`;
@@ -1703,6 +2155,9 @@ function renderSettings() {
       <button id="t-reset" class="ghost">${t('Reset to defaults')}</button></div>`;
   $app.querySelectorAll('[data-key]').forEach((el) => el.onchange = () => { setSetting(el.dataset.key, el.checked); unlockAudio(); });
   $app.querySelectorAll('[data-range]').forEach((el) => el.oninput = () => setSetting(el.dataset.range, +el.value));
+  const isel = $app.querySelector('[data-idle]');
+  if (isel) isel.onchange = () => setSetting('idle', +isel.value);
+  document.getElementById('t-idle').onclick = (e) => { e.stopPropagation(); setTimeout(startIdle, 300); };
   const lsel = $app.querySelector('[data-lang]');
   if (lsel) lsel.onchange = () => { setSetting('lang', lsel.value); applyLang(); renderSettings(); };
   const vsel = $app.querySelector('[data-voice]');
