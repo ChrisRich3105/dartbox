@@ -37,6 +37,15 @@ const TAB = (() => {
     return t;
   } catch { return fresh; }
 })();
+// Identity of this device (browser profile); survives closing the browser (localStorage). The box
+// plays a game's sounds on the device that started it – a tab id would be lost with the browser.
+const DEVICE = (() => {
+  try {
+    let d = localStorage.getItem('pr.device');
+    if (!d) { d = 'd' + Math.random().toString(36).slice(2); localStorage.setItem('pr.device', d); }
+    return d;
+  } catch { return TAB; }
+})();
 const isKiosk = ['localhost', '127.0.0.1'].includes(location.hostname);
 
 // ------------------------------------------------------------------ utils
@@ -101,7 +110,7 @@ async function hostGame(g) {
   }
   game = g; gid = null;                       // shows at once; the box's copy replaces it
   let r = null;
-  try { r = await api.send('POST', 'game/start', { game: g.toJSON(), board: board.on, client: TAB, kiosk: isKiosk }); } catch { /* no connection */ }
+  try { r = await api.send('POST', 'game/start', { game: g.toJSON(), board: board.on, client: TAB, leader: DEVICE, kiosk: isKiosk }); } catch { /* no connection */ }
   if (!r || !r.gid) {
     toast(t('The box did not start the game – try again'), 'bad');
     game = null;
@@ -201,7 +210,7 @@ function showChange(entries) {
 
 /**
  * Sounds and the caller of a game play on the screen that hosts it (fallback), or – when the box
- * runs it – on the box's own screen, and on the phone that started it while the box's screen is off.
+ * runs it – on the box's own screen, and on the device that started it while the box's screen is off.
  * Effects show everywhere. The setting "Game sounds on this screen" overrides it.
  */
 function soundHere() {
@@ -209,10 +218,18 @@ function soundHere() {
   if (pref === 'on') return true;
   if (pref === 'off') return false;
   if (mode === 'tab') return !!(host && host.game);
-  return isKiosk || (view.leader === TAB && !view.kiosk);
+  return isKiosk || (view.leader === DEVICE && !view.kiosk);
 }
-const sfx = (...a) => { if (soundHere()) play(...a); };
-const say = (...a) => { if (soundHere()) call(...a); };
+// A page opened without a tap (e.g. after reopening the browser mid-game) may not play sound yet:
+// say so once instead of staying silent. The kiosk's browser allows sound without a tap.
+let soundHint = false;
+function soundBlocked() {
+  if (isKiosk || soundHint || !getSettings().sound) return;
+  const ua = navigator.userActivation;
+  if (ua && !ua.hasBeenActive) { soundHint = true; toast(t('Tap the screen to hear the game'), 'info'); }
+}
+const sfx = (...a) => { if (soundHere()) { soundBlocked(); play(...a); } };
+const say = (...a) => { if (soundHere()) { soundBlocked(); call(...a); } };
 
 // ------------------------------------------------------------------ events -> sounds, effects, caller
 const PRIORITY = ['match', 'place', 'leg', 'bulloff', 'checkout', '180', 'shanghai', 'whitehorse', 'killer', 'gotcha', 'out',

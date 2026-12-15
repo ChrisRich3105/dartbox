@@ -470,4 +470,5 @@ const DE = {
   'Date': 'Datum', 'Time': 'Uhrzeit', 'Kind': 'Art', 'Opponents': 'Gegner', 'Result': 'Ergebnis', 'Place': 'Platz', 'Average': 'Average',
   'First 9': 'First 9', 'Best leg': 'Bestes Leg', 'Stage': 'Runde', 'Player 1': 'Spieler 1', 'Player 2': 'Spieler 2', 'Winner': 'Sieger',
   'won': 'gewonnen', 'lost': 'verloren', 'not finished': 'nicht beendet',
+  'Tap the screen to hear the game': 'Tippe auf den Bildschirm, um das Spiel zu hören',
 };

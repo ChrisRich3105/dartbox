@@ -5,6 +5,11 @@ All notable changes. The section of a version is used as its GitHub release note
 
 Format: `## vX.Y.Z – YYYY-MM-DD`, newest first.
 
+## v1.15.1 – 2026-12-15
+
+- Fixed: a phone or laptop that started a game lost its game sounds and caller for the rest of the match after the browser was closed and opened again, or after the box restarted mid-game. The box now recognises the device, not the browser tab.
+- When a browser keeps a freshly opened page silent until it is tapped, the playroom says so ("Tap the screen to hear the game") instead of staying quiet.
+
 ## v1.15.0 – 2026-12-15
 
 The game now runs on the box – and your results go into a spreadsheet.

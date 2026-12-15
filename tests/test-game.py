@@ -88,8 +88,8 @@ def main():
         gj = json.loads(subprocess.check_output(["node", "--input-type=module", "-e", js], text=True))
         throws(dart("S5", 5, 1))                                                        # a dart left in the board
         time.sleep(0.5)
-        code, st = req("POST", "game/start", {"game": gj, "board": True, "client": "phone1"})
-        eq("game: started", (code, st["game"]["type"], st["leader"], bool(st["gid"])), (200, "x01", "phone1", True))
+        code, st = req("POST", "game/start", {"game": gj, "board": True, "client": "phone1", "leader": "dev1"})
+        eq("game: started", (code, st["game"]["type"], st["leader"], bool(st["gid"])), (200, "x01", "dev1", True))
         gid = st["gid"]
         eq("game: saved on the box", wait_for(lambda: (get("active") or {}).get("hostId") == "box", 3), True)
 
@@ -126,6 +126,7 @@ def main():
         start("game")
         eq("game: resumed after a restart", wait_for(lambda: req("GET", "game")[0] == 200 and (get("game").get("gid") == gid), 10), True)
         eq("game: nothing lost", get("game")["game"]["s"]["g"]["rem"], [41, 100])
+        eq("game: still knows the device that started it (its sounds)", get("game")["leader"], "dev1")
 
         # A checks out on the board: the result is saved by the box
         time.sleep(1.0)

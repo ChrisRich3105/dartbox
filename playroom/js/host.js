@@ -171,7 +171,7 @@ export class Host {
   activeRecord() {
     const g = this.game, s = g.s;
     return {
-      hostId: this.io.hostId, beat: this.io.now(), title: g.constructor.title, game: { ...g.toJSON(), gid: this.gid, hid: this.hid, board: this.boardOn },
+      hostId: this.io.hostId, beat: this.io.now(), title: g.constructor.title, game: { ...g.toJSON(), gid: this.gid, hid: this.hid, board: this.boardOn, leader: this.leader },
       view: g.liveView(), visit: s.visit, cur: g.throwerName(g.cur), visitClosed: s.visitClosed,
       legWinner: s.legWinner, matchOver: s.matchOver,
     };
