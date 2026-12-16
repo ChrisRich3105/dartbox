@@ -37,6 +37,7 @@ const PHRASES = {
     out: (name) => [N(name), P('is out.')],
     bulloff: (name) => [N(name), P('to throw first. Game on!')],
     pb: (name) => [P('Personal best for', 'hype'), N(name, 'hype')],
+    target: (tg) => [P(tg === 'Bull' ? 'Bull.' : `${{ S: 'Single', D: 'Double', T: 'Treble' }[tg[0]]} ${tg.slice(1)}.`)],
   },
   de: {
     score(n) {
@@ -61,6 +62,7 @@ const PHRASES = {
     out: (name) => [N(name), P('ist raus.')],
     bulloff: (name) => [N(name), P('beginnt. Game on!')],
     pb: (name) => [P('Persönliche Bestleistung für', 'hype'), N(name, 'hype')],
+    target: (tg) => [P(tg === 'Bull' ? 'Bull.' : `${{ S: 'Single', D: 'Doppel', T: 'Triple' }[tg[0]]} ${tg.slice(1)}.`)],
   },
 };
 

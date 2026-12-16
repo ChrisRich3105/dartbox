@@ -5,6 +5,7 @@
 // the history.
 import { pHit, ppd, avgOf, levelIndex, levelOf, DAY } from './skill.js';
 import { BOT_LEVELS } from './bots.js';
+import { expectedDist } from './precision.js';
 
 export const DEFAULT_PREFS = { minutes: 20, focus: 'auto', goal: '', daily: 0 };
 export const DAILY_GOALS = [0, 50, 100, 200, 300, 500];       // darts a day (0 = none)
@@ -33,7 +34,18 @@ export function bobsExpected(pD, pBull) {
 // ------------------------------------------------------------------ the drills
 // Each drill: id (unique), type (game id), area, cfg(level, minutes), goal(sig) -> { metric, value, better: 'up'|'down', text }
 // lv: level index 0 (beginner) … 5 (world class); sig: { scoring, doubles } sigmas.
+// board: true = needs the board's measured spots (precision); hist: a goal from the player's own
+// results ({ metric, step, text, first }) where the model has no prediction.
+const precDarts = (min) => nearest([15, 30, 45, 60, 90], min * DARTS_PER_MIN);
+const precGoal = (area) => (sig) => ({ metric: 'avgDist', value: Math.round(expectedDist(sig[area] * STRETCH)), better: 'down', text: 'Average distance: {v} mm or less' });
 const DRILLS = [
+  { id: 'precT20', type: 'precision', area: 'scoring', board: true, cfg: (lv, min) => ({ target: 'T20', darts: precDarts(min) }), goal: precGoal('scoring') },
+  { id: 'precRT', type: 'precision', area: 'scoring', board: true, minLevel: 2, cfg: (lv, min) => ({ target: 'rt', darts: precDarts(min) }), goal: precGoal('scoring') },
+  { id: 'precRD', type: 'precision', area: 'doubles', board: true, minLevel: 1, cfg: (lv, min) => ({ target: 'rd', darts: precDarts(min) }), goal: precGoal('doubles') },
+  { id: 'precBull', type: 'precision', area: 'doubles', board: true, minLevel: 2, cfg: (lv, min) => ({ target: 'Bull', darts: precDarts(min) }), goal: precGoal('doubles') },
+  { id: 'precRB', type: 'precision', area: 'basics', board: true, maxLevel: 2, cfg: (lv, min) => ({ target: 'rb', darts: precDarts(min) }), goal: precGoal('scoring') },
+  { id: 'jdc', type: 'jdc', area: 'doubles', minLevel: 2, cfg: () => ({}), goal: null,
+    hist: { metric: 'score', step: 50, text: 'Score: {v} or more', first: 'Score as much as you can – this sets your benchmark' } },
   { id: 't20', type: 'target', area: 'scoring', cfg: (lv, min) => ({ target: 'T20', darts: nearest([30, 45, 60, 90, 99, 150], min * DARTS_PER_MIN) }),
     goal: (sig) => ({ metric: 'ppv', value: Math.round(3 * ppd('T20', sig.scoring * STRETCH)), better: 'up', text: 'Points per visit: {v} or more' }) },
   { id: 't19', type: 'target', area: 'scoring', minLevel: 2, cfg: (lv, min) => ({ target: 'T19', darts: nearest([30, 45, 60, 90, 99, 150], min * DARTS_PER_MIN) }),
@@ -75,6 +87,13 @@ export function metricOf(rec, pid, metric) {
 
 /** goal for a drill without a model prediction: the player's own last results there, a bit better */
 function goalFromHistory(drill, history, pid, cfg) {
+  if (drill.hist) {
+    const { metric, step, text, first } = drill.hist;
+    const same = history.filter((r) => r.type === drill.type && r.stats && r.stats[pid] && !r.partial).slice(-5);
+    if (!same.length) return { metric, value: null, better: 'up', text: first };
+    const avg = same.reduce((a, r) => a + (metricOf(r, pid, metric) || 0), 0) / same.length;
+    return { metric, value: Math.ceil((avg + step / 2) / step) * step, better: 'up', text };
+  }
   const metric = drill.type === 'ladder121' ? 'best' : 'successPct';
   const same = history.filter((r) => r.type === drill.type && r.stats && r.stats[pid] && (drill.type !== 'checkout' || r.cfg.range === cfg.range)).slice(-5);
   if (!same.length) return { metric, value: null, better: 'up', text: metric === 'best' ? 'Climb as high as you can – this sets your benchmark' : 'Check out as many as you can – this sets your benchmark' };
@@ -91,7 +110,7 @@ const trainerRecs = (history, pid) => history.filter((r) => r.cfg && r.cfg.train
  * goal = { metric, value, better, text } (text has {v}) or null. cfg carries trainer: true and
  * drill: id, so the finished record can be matched.
  */
-export function nextDrill(A, prefs, history, pid, now = Date.now() / 1000) {
+export function nextDrill(A, prefs, history, pid, now = Date.now() / 1000, { board = true } = {}) {
   prefs = { ...DEFAULT_PREFS, ...prefs };
   const noCheck = !A.lastCheck, stale = A.lastCheck && now - A.lastCheck > CHECK_EVERY * DAY;
   if (noCheck || stale || !A.overall.enough) {
@@ -124,17 +143,39 @@ export function nextDrill(A, prefs, history, pid, now = Date.now() / 1000) {
       reason = ['Scoring and doubles are level – keep both going. {area} is up next.', { area }];
     }
   }
-  const fits = (d) => d.area === area && lv >= (d.minLevel ?? 0) && lv <= (d.maxLevel ?? 5);
+  const usable = (d) => board || !d.board;
+  const fits = (d) => d.area === area && usable(d) && lv >= (d.minLevel ?? 0) && lv <= (d.maxLevel ?? 5);
   let pool = DRILLS.filter(fits);
-  if (!pool.length) pool = DRILLS.filter((d) => d.area === area);
+  if (!pool.length) pool = DRILLS.filter((d) => d.area === area && usable(d));
   // never the same drill three times in a row; otherwise the one done least recently
   if (pool.length > 1 && lastIds.length === 2 && lastIds[0] === lastIds[1]) pool = pool.filter((d) => d.id !== lastIds[1]);
   const lastTs = (d) => Math.max(0, ...recs.filter((r) => r.cfg.drill === d.id).map((r) => r.ts));
   const drill = [...pool].sort((a, b) => lastTs(a) - lastTs(b))[0];
-  const cfg = { ...drill.cfg(lv, prefs.minutes, sig), trainer: true, drill: drill.id };
-  const goal = drill.goal ? drill.goal(sig, lv) : goalFromHistory(drill, history, pid, cfg);
+  return { ...makeDrill(drill, lv, sig, prefs, history, pid), reason };
+}
+
+/** a drill set up for a player: { id, type, cfg, area, goal } (cfg carries trainer, drill and goal) */
+function makeDrill(drill, lv, sig, prefs, history, pid) {
+  const lvSig = { scoring: LEVELS[lv].sigma, doubles: LEVELS[lv].sigma };          // settings before a level is measured
+  const cfg = { ...drill.cfg(lv, prefs.minutes, sig || lvSig), trainer: true, drill: drill.id };
+  const goal = drill.goal ? (sig ? drill.goal(sig, lv) : null) : goalFromHistory(drill, history, pid, cfg);
   cfg.goal = goal;                             // saved with the record: the results screen rates the drill
-  return { id: drill.id, type: drill.type, cfg, area: drill.area, reason, goal };
+  return { id: drill.id, type: drill.type, cfg, area: drill.area, goal };
+}
+
+/**
+ * Every drill, set up for the player's level (the player picks one): [{ id, type, cfg, area, goal,
+ * board (needs the board), fits (suits the level) }], by area. Without a measured level the
+ * drills use beginner-to-club settings and have no goal.
+ */
+export function allDrills(A, prefs, history, pid) {
+  prefs = { ...DEFAULT_PREFS, ...prefs };
+  const known = A.overall.enough;
+  const sig = known ? { scoring: A.scoring.sigma || A.overall.sigma, doubles: A.doubles.sigma || A.overall.sigma } : null;
+  const lv = known ? Math.max(0, levelIndex(A.overall.level)) : 1;
+  const order = ['scoring', 'doubles', 'finishing', 'basics'];
+  return DRILLS.map((d) => ({ ...makeDrill(d, lv, sig, prefs, history, pid), board: !!d.board, fits: lv >= (d.minLevel ?? 0) && lv <= (d.maxLevel ?? 5) }))
+    .sort((a, b) => order.indexOf(a.area) - order.indexOf(b.area));
 }
 
 /** a finished drill against its goal: { value, goal, met: true|false|null } */

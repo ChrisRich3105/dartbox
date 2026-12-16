@@ -3,6 +3,8 @@
 //   boardSVG({ hits: [{n,m}…], targets: [{n,m}|{any:'D'|'T'}…], heat: {'T20': 12, …}, animate, small })
 //   boardSVG({ scatter: {'T20': 12, …}, pos: [[x, y, key], …], scatterMode: 'density' | 'mono', mark })   one dot per dart
 //   boardSVG({ overlay: { href, half, marks: [{x, y, kind: 'best'|'ref', title}] } })   a picture over the beds (aim map)
+//   boardSVG({ fill: { heat, by: 'beds'|'numbers' }, pick: 'beds'|'numbers', sel: 'T20'|'N20' })   beds or numbers
+//     coloured by darts (viridis), tap areas carrying data-k, the selected bed or number outlined
 //
 // Geometry follows the real board (mm): bull 6.35, 25-ring 15.9, treble 99–107, double 162–170.
 const ORDER = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5];
@@ -96,6 +98,55 @@ function dotPos(key, i) {
   return dotIn(regs[g], rand);
 }
 
+// ---- colour by count (the hit map's "Beds" and "Numbers") ---------------------
+const VIRIDIS = [[0, [68, 1, 84]], [0.25, [59, 82, 139]], [0.5, [33, 145, 140]], [0.75, [94, 201, 98]], [1, [253, 231, 37]]];
+/** f 0…1 -> a viridis colour (dark purple → yellow: readable for colour-blind eyes too) */
+export function viridis(f) {
+  f = Math.min(1, Math.max(0, f || 0));
+  let i = 1; while (i < VIRIDIS.length - 1 && f > VIRIDIS[i][0]) i++;
+  const [p0, c0] = VIRIDIS[i - 1], [p1, c1] = VIRIDIS[i], u = (f - p0) / (p1 - p0);
+  return `rgb(${c0.map((c, k) => Math.round(c + (c1[k] - c) * u)).join(',')})`;
+}
+export const VIRIDIS_CSS = `linear-gradient(90deg, ${VIRIDIS.map(([f]) => `${viridis(f)} ${f * 100}%`).join(', ')})`;
+
+const BED_AREAS = [...ORDER.flatMap((n) => ['si', 't', 'so', 'd'].map((bed) => [bed, n])), ['ob', 25], ['bull', 25]];
+/** the areas of a key: 'T20' -> [['t', 20]], 'S20' -> both singles, 'N20' -> the whole number, 'N25' -> both bulls */
+function keyAreas(key) {
+  if (key[0] === 'N') { const n = +key.slice(1); return n === 25 ? [['ob', 25], ['bull', 25]] : [['si', n], ['t', n], ['so', n], ['d', n]]; }
+  return BED_AREAS.filter(([bed, n]) => heatKey(bed, n) === key);
+}
+const wedge = (n) => n === 25 ? `M${R.ob} 0A${R.ob} ${R.ob} 0 1 1 ${-R.ob} 0A${R.ob} ${R.ob} 0 1 1 ${R.ob} 0Z`
+  : sector(R.ob, R.d2, segAngle(n) - 9, segAngle(n) + 9);
+
+function fillSVG({ heat = {}, by = 'beds' }) {
+  const out = [];
+  if (by === 'numbers') {
+    const tot = {};
+    for (const [k, v] of Object.entries(heat)) {
+      const n = k === '25' || k === 'Bull' ? 25 : /^[SDT]\d+$/.test(k) ? +k.slice(1) : null;
+      if (n && v > 0) tot[n] = (tot[n] || 0) + v;
+    }
+    const vals = Object.values(tot), lo = Math.min(...vals), hi = Math.max(...vals);
+    for (const [n, v] of Object.entries(tot)) out.push(`<path d="${wedge(+n)}" class="b-fill" style="fill:${viridis(hi > lo ? (v - lo) / (hi - lo) : 1)}"/>`);
+  } else {
+    const vals = Object.entries(heat).filter(([k, v]) => k !== 'Miss' && v > 0).map(([, v]) => v), lo = Math.min(...vals), hi = Math.max(...vals);
+    for (const [bed, n] of BED_AREAS) {
+      const v = heat[heatKey(bed, n)];
+      if (v > 0) out.push(`<path d="${areaPath(bed, n)}" class="b-fill" style="fill:${viridis(hi > lo ? (v - lo) / (hi - lo) : 1)}"/>`);
+    }
+  }
+  return `<g class="b-fills">${out.join('')}</g>`;
+}
+
+/** invisible tap areas (data-k = the key), and the outline of the selected key */
+function pickSVG(by, sel) {
+  const out = [];
+  if (by === 'numbers') for (const n of [...ORDER, 25]) out.push(`<path d="${wedge(n)}" class="b-pick" data-k="N${n}"/>`);
+  else for (const [bed, n] of BED_AREAS) out.push(`<path d="${areaPath(bed, n)}" class="b-pick" data-k="${heatKey(bed, n)}"/>`);
+  if (sel && sel !== 'Miss') for (const [bed, n] of keyAreas(sel)) out.push(`<path d="${sel[0] === 'N' ? wedge(n) : areaPath(bed, n)}" class="b-sel"/>`);
+  return out.join('');
+}
+
 // cold → hot ramp for the 'density' colouring
 const RAMP = [[0, [62, 166, 255]], [0.45, [255, 214, 10]], [1, [255, 45, 85]]];
 function ramp(v) {
@@ -166,7 +217,7 @@ function overlaySVG({ href, half, marks = [] }) {
   return out.join('');
 }
 
-export function boardSVG({ hits = [], targets = [], heat = null, scatter = null, pos = [], scatterMode = 'mono', mark = null, overlay = null, animate = false, small = false } = {}) {
+export function boardSVG({ hits = [], targets = [], heat = null, scatter = null, pos = [], scatterMode = 'mono', mark = null, overlay = null, fill = null, pick = null, sel = null, animate = false, small = false } = {}) {
   const parts = [];
   // base board
   parts.push(`<circle r="${R.num + 18}" class="b-frame"/>`);
@@ -199,6 +250,7 @@ export function boardSVG({ hits = [], targets = [], heat = null, scatter = null,
     }
   }
 
+  if (fill) parts.push(fillSVG(fill));
   if (scatter) parts.push(scatterDots(scatter, { pos, mode: scatterMode, mark, small }));
   if (overlay) parts.push(overlaySVG(overlay));
 
@@ -212,6 +264,42 @@ export function boardSVG({ hits = [], targets = [], heat = null, scatter = null,
     parts.push(`<g class="b-dart ${last ? 'pop' : ''}" transform="translate(${x} ${y})"><circle r="9"/><text dominant-baseline="central" text-anchor="middle">${k + 1}</text></g>`);
   });
 
+  if (pick) parts.push(pickSVG(pick, sel));
+
   const vb = R.num + 20;
-  return `<svg class="dartboard ${small ? 'small' : ''} ${scatter ? 'dim' : ''}" viewBox="${-vb} ${-vb} ${2 * vb} ${2 * vb}" role="img" aria-label="Dartboard">${parts.join('')}</svg>`;
+  return `<svg class="dartboard ${small ? 'small' : ''} ${scatter || fill ? 'dim' : ''} ${pick ? 'pickable' : ''}" viewBox="${-vb} ${-vb} ${2 * vb} ${2 * vb}" role="img" aria-label="Dartboard">${parts.join('')}</svg>`;
+}
+
+// ---- grouping (precision drills): the darts around the aim spot, zoomed in ------------
+/**
+ * offs [[u, v], …] mm in the target's frame (u right / clockwise, v up / outward), g = grouping()
+ * of them, shape = bedShape() of the target or null (several kinds of targets). Rings every 10 mm
+ * (5 mm when the group is tight), the aim spot crossed, the group's middle marked and a dashed
+ * circle around it holding half the darts.
+ */
+export function groupingSVG({ offs = [], g = null, shape = null, small = false } = {}) {
+  const ds = offs.map(([u, v]) => Math.hypot(u, v)).sort((a, b) => a - b);
+  const far = ds.length ? ds[Math.min(ds.length - 1, Math.floor(ds.length * 0.95))] : 20;
+  const step = far <= 25 ? 5 : 10;
+  const R = Math.min(120, Math.max(20, Math.ceil((far * 1.1) / step) * step));
+  const out = [`<circle r="${R}" class="g-bg"/>`];
+  if (shape && shape.kind === 'circle') out.push(`<circle r="${shape.r}" class="g-bed"/>`);
+  else if (shape) {
+    const [v0, v1] = shape.v, [w0, w1] = shape.u;          // inner and outer edge: v, half widths
+    out.push(`<path d="M${-w0} ${-v0}L${w0} ${-v0}L${w1} ${-v1}L${-w1} ${-v1}Z" class="g-bed"/>`);
+  }
+  for (let r = step; r <= R; r += step) {
+    out.push(`<circle r="${r}" class="g-ring"/>`);
+    if (r % (step * 2) === 0 || step === 10) out.push(`<text x="${(r * 0.707 + 1).toFixed(1)}" y="${(r * 0.707 + 4).toFixed(1)}" class="g-lab" style="font-size:${(R / 11).toFixed(1)}px">${r}</text>`);
+  }
+  out.push(`<path d="M${-R} 0H${R}M0 ${-R}V${R}" class="g-axis"/>`);
+  const dot = Math.max(1, R / 55);
+  out.push(`<g class="g-dots">${offs.map(([u, v]) => { const d = Math.hypot(u, v), k = d > R ? R / d : 1; return `<circle cx="${(u * k).toFixed(1)}" cy="${(-v * k).toFixed(1)}" r="${dot.toFixed(2)}"/>`; }).join('')}</g>`);
+  if (g && g.n >= 3) {
+    const [mu, mv] = g.mean, c = R / 30;
+    if (g.n >= 6) out.push(`<circle cx="${mu.toFixed(1)}" cy="${(-mv).toFixed(1)}" r="${Math.max(0.5, g.half).toFixed(1)}" class="g-half"/>`);
+    out.push(`<path d="M${(mu - c).toFixed(1)} ${(-mv).toFixed(1)}H${(mu + c).toFixed(1)}M${mu.toFixed(1)} ${(-mv - c).toFixed(1)}V${(-mv + c).toFixed(1)}" class="g-mean"/>`);
+  }
+  const m = R + 4;
+  return `<svg class="grouping ${small ? 'small' : ''}" viewBox="${-m} ${-m} ${2 * m} ${2 * m}" role="img" aria-label="Grouping">${out.join('')}</svg>`;
 }

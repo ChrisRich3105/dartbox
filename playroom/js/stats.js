@@ -65,6 +65,17 @@ export const STAT_TYPES = {
     ],
     series: { label: 'Hit %', get: (r) => r.exactPct },
   },
+  precision: {
+    title: 'Precision',
+    groupBy: 'target',
+    cards: (rs) => [
+      ['Average distance (mm)', ratio(sum(rs, 'sumDist'), sum(rs, 'measured'), 1, 1) || '–'],
+      ['Points per dart', ratio(sum(rs, 'points'), sum(rs, 'darts'), 1, 2)],
+      ['Hit %', ratio(sum(rs, 'hits'), sum(rs, 'darts'), 100, 1)],
+      ['Darts', sum(rs, 'darts')],
+    ],
+    series: { label: 'Average distance (mm)', get: (r) => r.avgDist },
+  },
   atc: {
     title: 'Around the Clock',
     groupBy: 'mode',
@@ -136,7 +147,7 @@ export const STAT_TYPES = {
   },
 };
 
-const GROUP_LABEL = { any: 'any segment', single: 'singles', double: 'doubles', treble: 'trebles', 121: 'from 121', 101: 'from 101', 81: 'from 81', 61: 'from 61' };
+const GROUP_LABEL = { rt: 'random trebles', rd: 'random doubles', rb: 'random beds', any: 'any segment', single: 'singles', double: 'doubles', treble: 'trebles', 121: 'from 121', 101: 'from 101', 81: 'from 81', 61: 'from 61' };
 
 /** Statistics for one player: [{stype, title, count, wins, cards, series:[{ts, v}], doubles}] */
 export function playerStats(history, pid) {

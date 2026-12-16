@@ -151,6 +151,37 @@ table.hist td { padding: 6px 4px; border-bottom: 1px solid var(--line); }
 .aimbox .dartboard { width: min(280px, 80vw); flex: none; }
 .aimbox .aimtext { flex: 1 1 240px; }
 .aimscale { display: flex; align-items: center; gap: 6px; font-size: 12px; } .aimscale i { flex: 1; height: 8px; border-radius: 4px; }
+.b-fill { stroke: rgba(0,0,0,0.35); stroke-width: 0.6; }
+.b-pick { fill: transparent; cursor: pointer; }
+.b-sel { fill: none; stroke: #fff; stroke-width: 2.6; pointer-events: none; }
+.dartboard.pickable .b-scatter, .dartboard.pickable .b-last { pointer-events: none; }
+/* hit map: segmented switches, board and the numbers of the tapped bed */
+.segs { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 4px; background: var(--panel2); border-radius: 99px; }
+.segs button { background: transparent; color: var(--mut); border-radius: 99px; padding: 6px 13px; font-size: 14px; }
+.segs button.on { background: var(--acc2); color: #fff; }
+.hm-bar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-bottom: 8px; }
+.hm-bar.statfilter { justify-content: flex-start; margin: 4px 0 12px; }
+.hm-body { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+.hm-board { flex: 0 1 340px; min-width: 220px; margin: 0 auto; }
+.hm-side { flex: 1 1 220px; }
+.hm-scale { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--mut); }
+.hm-scale i { flex: 1; height: 8px; border-radius: 4px; }
+.hm-unit { font-size: 12px; margin: 2px 0 10px; text-align: center; }
+.hm-info { min-height: 3.2em; }
+.hm-hint { font-size: 12px; margin-bottom: 0; }
+.grouping { width: 100%; height: auto; display: block; }
+.grouping * { vector-effect: non-scaling-stroke; }
+.g-bg { fill: #0e1013; } .g-bed { fill: rgba(62,166,255,0.16); stroke: rgba(62,166,255,0.55); stroke-width: 1; }
+.g-ring { fill: none; stroke: #39404b; stroke-width: 1; } .g-axis { stroke: #39404b; stroke-width: 1; }
+.g-lab { fill: #7d8590; }
+.g-dots circle { fill: #ffd60a; fill-opacity: 0.8; }
+.g-half { fill: none; stroke: #fff; stroke-width: 1.5; stroke-dasharray: 4 3; }
+.g-mean { stroke: #ff453a; stroke-width: 2.5; }
+.prec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.prec-cell { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.prec-cell .grouping { width: min(230px, 60vw); flex: none; }
+.prec-cell .txt { flex: 1 1 140px; font-size: 14px; } .prec-cell .txt p { margin: 0 0 6px; }
+.tr-all td { vertical-align: middle; } .tr-all .mut { font-size: 13px; }
 .b-scatter.mono { fill: #ffd60a; }
 .b-scatter circle { stroke: none; }
 .b-scatter .b-miss { fill: #9aa0a8; }

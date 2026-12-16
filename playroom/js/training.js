@@ -3,6 +3,7 @@
 import { Game } from './engine.js';
 import { X01, AroundTheClock } from './games.js';
 import { score, label, parse, checkout, shuffle } from './darts.js';
+import { RANDOM, FIXED, randomTargets, offset, estDist, dartPoints, areaOf, grouping } from './precision.js';
 
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, k) => a + k);
 const opts = (vals) => vals.map((v) => [v, String(v)]);
@@ -519,4 +520,85 @@ export class SkillCheck extends Game {
   }
 }
 
-export const TRAININGS = [SkillCheck, X01Training, Bobs27, Doubles, CheckoutPractice, Ladder121, TargetPractice, AtcTraining, JdcChallenge];
+// ======================================================================= Precision
+// Every dart is rated by how far it lands from the spot aimed at (precision.js): 10 points within
+// 5 mm, one less for every further 5 mm. The board measures the spot; a typed-in dart counts by
+// the middle of the bed it hit (an estimate: it gets points, but no measured distance).
+export class Precision extends Game {
+  static id = 'precision';
+  static title = 'Precision';
+  static desc = 'Aim at a target – every dart is rated by how many millimetres it lands from the spot. Shows your grouping and where your darts drift. Best with the board.';
+  static stype = 'precision';
+  static training = true;
+  static maxPlayers = 4;
+  static settings = [
+    { key: 'target', label: 'Target', options: [...FIXED.map((v) => [v, v]), ...Object.entries(RANDOM)], default: 'T20' },
+    { key: 'darts', label: 'Darts', options: opts([15, 30, 45, 60, 90]), default: 30 },
+  ];
+
+  get random() { return !!RANDOM[this.cfg.target]; }
+  initStats() { return { darts: 0, measured: 0, est: 0, hits: 0, points: 0, sumDist: 0, offs: [], dist: {}, last: null }; }
+  initLeg() { this.g.seq = this.random ? randomTargets(this.cfg.target, Math.ceil(+this.cfg.darts / 3) + 1) : null; }
+  /** the target of player i's next dart: a fixed one, or one per visit from the random list */
+  target(i) { return this.g.seq ? this.g.seq[Math.floor(this.s.ps[i].darts / 3)] : this.cfg.target; }
+
+  onDart(d, i) {
+    const p = this.s.ps[i], tg = this.target(i), key = Game.histKey(d);
+    const hit = key === tg;
+    let dist = null, pts = 0, measured = false;
+    if (Number.isFinite(d.x) && Number.isFinite(d.y)) {
+      const o = offset(tg, d.x, d.y);
+      dist = o.dist; measured = true;
+      p.measured++; p.sumDist += dist;
+      p.offs.push([Math.round(o.u * 2) / 2, Math.round(o.v * 2) / 2]);
+      const a = (p.dist[areaOf(tg)] = p.dist[areaOf(tg)] || [0, 0]);
+      a[0]++; a[1] = Math.round((a[1] + dist * dist) * 10) / 10;
+      pts = dartPoints(dist);
+    } else {
+      const e = estDist(tg, key);
+      if (e !== null) { pts = dartPoints(e); p.est++; }
+      dist = e;
+    }
+    p.darts++; p.points += pts;
+    if (hit) { p.hits++; this.emit('hit', { i }); }
+    p.last = { target: tg, pts, dist: dist === null ? null : Math.round(dist), measured };
+    if (p.darts >= +this.cfg.darts) finish(this, i, 'Done');
+  }
+
+  callTurn(i) { return this.random && this.s.legWinner === null && !this.s.out[i] ? `target ${this.target(i)}` : ''; }
+  standing(i) { return this.s.ps[i].points; }
+  traceValue(i) { const p = this.s.ps[i]; return p.measured ? Math.round((p.sumDist / p.measured) * 10) / 10 : null; }
+  targets() {
+    if (this.s.legWinner !== null) return [];
+    const t = this.target(this.cur);
+    return t === 'Bull' ? [{ n: 25, m: 2 }] : [parse(t)];
+  }
+  hint() { return this.s.legWinner === null ? `Target: ${this.target(this.cur)}` : ''; }
+  view() {
+    return {
+      info: `${this.cfg.darts} darts · ${this.random ? RANDOM[this.cfg.target] : this.cfg.target}`, hint: this.hint(),
+      cols: this.s.players.map((_, i) => {
+        const p = this.s.ps[i], l = p.last;
+        const last = !l ? '' : l.dist === null ? `Last: miss · 0 pts` : `Last: ${l.measured ? '' : '≈ '}${l.dist} mm · ${l.pts} pts`;
+        return this.col(i, String(p.points), [
+          this.random ? `Target: ${this.target(i)}` : `${p.hits}/${p.darts} ${this.cfg.target}`,
+          last,
+          p.measured ? `⌀ ${(p.sumDist / p.measured).toFixed(1)} mm` : '',
+          `${p.darts}/${this.cfg.darts} darts`,
+        ].filter(Boolean));
+      }),
+    };
+  }
+  summary(i) {
+    const p = this.s.ps[i], g = grouping(p.offs);
+    return {
+      target: this.cfg.target, darts: p.darts, measured: p.measured, est: p.est, hits: p.hits, hitPct: pct(p.hits, p.darts), points: p.points,
+      ppd: p.darts ? Math.round((p.points / p.darts) * 100) / 100 : 0, sumDist: Math.round(p.sumDist * 10) / 10,
+      // rated only when the board measured at least half the darts
+      avgDist: p.measured && p.measured * 2 >= p.darts ? Math.round((p.sumDist / p.measured) * 10) / 10 : null,
+      half: g && g.n >= 6 ? Math.round(g.half * 10) / 10 : null, offs: p.offs, dist: p.dist,
+    };
+  }
+}
+
+export const TRAININGS = [SkillCheck, X01Training, Bobs27, Doubles, CheckoutPractice, Ladder121, TargetPractice, Precision, AtcTraining, JdcChallenge];

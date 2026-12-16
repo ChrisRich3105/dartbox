@@ -8,15 +8,17 @@ import { play, call, unlockAudio, loadServerVoices, hasNaturalVoice, boxVoices, 
 import { t, tr, setLang, getLang, resolveLang, LANG_CHOICES } from './i18n.js';
 import { callerParts, prewarmList } from './caller.js';
 import { celebrate, tween } from './fx.js';
-import { boardSVG } from './dartboard.js';
+import { boardSVG, VIRIDIS_CSS, groupingSVG } from './dartboard.js';
+import { grouping, biasOf, bedShape, RANDOM } from './precision.js';
+import { hitSummary, hitDetail, collectHits, filterHistory, PERIODS, KINDS } from './hits.js';
 import { lineChart, PLAYER_COLORS } from './charts.js';
 import { BOT_LEVELS, botPlayer, botDart, aimPoint } from './bots.js';
 import { aimMap, aimAdvice } from './aim.js';
 import { averageOf, fairStarts } from './handicap.js';
 import { RECORDS, RECORD_BY_ID, personalBests, recordValues, newBests, activity } from './records.js';
 import { openPlace } from './engine.js';
-import { assess, progress, improvement, pHit, avgOf, MIN_DARTS } from './skill.js';
-import { nextDrill, rateDrill, prefsOf, goalProgress, LEVELS, MINUTES, FOCUS, CHECK_EVERY, DAILY_GOALS } from './trainer.js';
+import { assess, progress, improvement, pHit, avgOf, levelOf, MIN_DARTS } from './skill.js';
+import { nextDrill, allDrills, rateDrill, prefsOf, goalProgress, LEVELS, MINUTES, FOCUS, CHECK_EVERY, DAILY_GOALS } from './trainer.js';
 import { computeLeague, lineup, stakes, monthStats, leagueMonths, nextFour, LEAGUE_TYPES, START, NEW_GAMES } from './league.js';
 
 import { FORMATS, LIMITS, MAX_PLAYERS, formatOk, defaultFormat, tournamentState, playable, roundName } from './tournament.js';
@@ -286,6 +288,8 @@ function handleEvents(evts) {
   if (turn && turn.call) {
     const m = /, you require (\d+)$/.exec(turn.call);       // engine says "Name, you require N"
     if (m) say(callerParts('require', turn.who || nm(turn.i), +m[1]), { interrupt: false });
+    const tg = /^target (\S+)$/.exec(turn.call);              // precision: the next random target
+    if (tg) say(callerParts('target', tg[1]), { interrupt: false });
   }
   return shown;
 }
@@ -1020,6 +1024,7 @@ function renderResults() {
     ${bestsBox()}
     ${game.cfg.trainer ? `<div id="trainerbox" class="card tr-box" style="max-width:760px;margin:12px auto 0"></div>` : ''}
     ${game.cfg.league ? `<div id="leaguebox" class="card lg-box">${leagueBox.id === lastHistoryId && lastHistoryId ? leagueBox.html : ''}</div>` : ''}
+    ${precisionBox()}
     ${resultsVisuals()}`;
   const rm = document.getElementById('rematch');
   if (rm) rm.onclick = () => {
@@ -1034,6 +1039,7 @@ function renderResults() {
   document.getElementById('undoLast').onclick = undoAction;
   const po = document.getElementById('playon');
   if (po) po.onclick = () => send({ action: 'playon' });
+  hitMap(document.getElementById('reshits'), 'res-' + gid, resultScopes());
   if (game.cfg.league) fillLeagueBox();
   if (game.cfg.trainer) fillTrainerBox();
   if (game.cfg.tournament) fillTourBox();
@@ -1042,18 +1048,55 @@ function renderResults() {
 
 const TRACE_LABEL = { x01: 'Points left (last leg)', cricket: 'Score (last leg)', atc: 'Targets done', killer: 'Lives',
   doubles: 'Hit % (running)', target: 'Hit % (running)', checkout: 'Successful finishes', bobs27: 'Score',
-  golf: 'Strokes', scram: 'Score (last leg)', ninelives: 'Targets done', ladder121: 'Finish', jdc: 'Score' };
+  golf: 'Strokes', scram: 'Score (last leg)', ninelives: 'Targets done', ladder121: 'Finish', jdc: 'Score', precision: 'Average distance (mm)' };
+
+// ---- precision drills: the grouping of every player (precision.js)
+const DRIFT = { out: 'too far out', in: 'too far in, towards the bull', cw: 'clockwise', ccw: 'anticlockwise', up: 'too high', down: 'too low', right: 'to the right', left: 'to the left' };
+function precisionBox() {
+  if (game.constructor.id !== 'precision') return '';
+  const c = game.cfg, s = game.s, random = !!RANDOM[c.target];
+  const bullFrame = c.target === 'Bull' || c.target === '25';
+  const shape = c.target === 'rb' ? null : bedShape(c.target === 'rt' ? 'T20' : c.target === 'rd' ? 'D20' : c.target);
+  const num = (v) => (getLang() === 'de' ? String(v).replace('.', ',') : String(v));
+  const cells = game.people.map((person, i) => {
+    const st = s.ps[i], g = grouping(st.offs || []);
+    const lines = [`<p><b>${esc(person.name)}</b> · ${t('{p} of {max} points', { p: st.points, max: st.darts * 10 })}</p>`];
+    if (!g) lines.push(`<p class="mut">${t('No dart measured – with the board off, typed darts count by the middle of their bed.')}</p>`);
+    else {
+      lines.push(`<p>${t('⌀ {d} mm from the spot', { d: num(g.avgDist.toFixed(1)) })} · ${t('{h} of {n} on the target', { h: st.hits, n: st.darts })}</p>`);
+      if (g.n >= 6) lines.push(`<p>${t('Half your darts land within {r} mm of their middle.', { r: Math.max(1, Math.round(g.half)) })}</p>`);
+      const drift = biasOf(g, bullFrame);
+      if (drift.length) lines.push(`<p>${t('The middle of your darts lies {list}.', { list: drift.map((b) => t('{mm} mm {dir}', { mm: b.mm, dir: t(DRIFT[b.dir]) })).join(t(' and ')) })}</p>`);
+      else if (g.n >= 6) lines.push(`<p class="mut">${t('No clear drift – your darts centre on the spot.')}</p>`);
+      if (g.n >= 15) { const lv = levelOf(g.sigma); lines.push(`<p class="mut">${t('That spread equals {level} (≈ {avg} 3-dart average).', { level: esc(levelName(lv.id)), avg: Math.round(avgOf(g.sigma)) })}</p>`); }
+      if (st.measured < st.darts) lines.push(`<p class="mut"><small>${t('{m} of {n} darts measured by the board; the others count by the middle of their bed.', { m: st.measured, n: st.darts })}</small></p>`);
+    }
+    return `<div class="prec-cell">${g ? groupingSVG({ offs: st.offs, g, shape }) : ''}<div class="txt">${lines.join('')}</div></div>`;
+  });
+  const frame = bullFrame ? t('Seen from the front: up is up.') : random ? t('All targets turned so that up is away from the bull and right is clockwise.') : t('Up is away from the bull, right is clockwise.');
+  return `<div class="card" style="max-width:760px;margin:12px auto 0"><h3>${t('Your grouping')}</h3><div class="prec-grid">${cells.join('')}</div>
+    <p class="mut"><small>${t('Yellow: your darts. Red cross: their middle. Dashed: half your darts lie inside. The rings around the spot you aimed at are numbered in mm.')} ${frame}</small></p></div>`;
+}
 
 function resultsVisuals() {
   const s = game.s, G = game.constructor;
   const series = s.players.map((p, i) => ({ name: p.name, values: (s.trace && s.trace[i]) || [], color: PLAYER_COLORS[i] }))
     .filter((x) => x.values.length > 1);
   const chart = lineChart(series, { label: t(TRACE_LABEL[G.stype] || 'Score'), xTitle: t('Visit'), decimals: 1 });
-  const heats = (s.hist || []).map((h, i) => ({ h, i })).filter(({ h }) => Object.keys(h).length).slice(0, 4);
-  const boards = heats.length ? `<div class="heatgrid">${heats.map(({ h, i }) => `<div class="heatcell">
-      ${boardSVG({ scatter: h, pos: (s.pos && s.pos[i]) || [], scatterMode: 'density', mark: s.lastDart && s.lastDart.i === i ? s.lastDart : null, small: true })}<div><b>${esc(game.people[i].name)}</b><br><span class="mut">${esc(topSegments(h))}</span></div></div>`).join('')}</div>` : '';
+  const boards = resultScopes().length > 0;
   if (!chart && !boards) return '';
-  return `<div class="card" style="max-width:760px;margin:12px auto 0">${chart}${boards ? `<h3 style="margin-top:14px">${t('Where the darts landed')}</h3>${boards}` : ''}</div>`;
+  return `<div class="card" style="max-width:760px;margin:12px auto 0">${chart}${boards ? `<h3 style="margin-top:14px">${t('Where the darts landed')}</h3><div id="reshits"></div>` : ''}</div>`;
+}
+
+/** the hit map's scopes on the results screen: the whole game (several players), then each player */
+function resultScopes() {
+  const s = game.s;
+  const per = (s.hist || []).map((h, i) => ({ id: 'p' + i, label: game.people[i] ? game.people[i].name : '', heat: h, pos: (s.pos && s.pos[i]) || [],
+    mark: s.lastDart && s.lastDart.i === i ? s.lastDart : null })).filter((x) => Object.keys(x.heat).length);
+  if (per.length < 2) return per;
+  const heat = {};
+  for (const x of per) for (const [k, v] of Object.entries(x.heat)) heat[k] = (heat[k] || 0) + v;
+  return [{ id: 'all', label: t(game.constructor.training ? 'Session' : 'Game'), heat, pos: per.flatMap((x) => x.pos) }, ...per];
 }
 
 function topSegments(h) {
@@ -1188,41 +1231,46 @@ async function renderStats(pid) {
   if (!pid && players.length) { location.hash = '#/stats/' + players[0].id; return; }
   const chips = players.map((p) => `<a href="#/stats/${p.id}"><button class="pchip" style="${p.id === pid ? 'background:var(--acc);color:#001425' : ''}">${esc(p.name)}</button></a>`).join('');
   if (!pid) { $app.innerHTML = `<h1>${t('Statistics')}</h1><p class="mut">${t('No players yet – play a game or training first.')}</p>`; return; }
-  const hist = await api.get('history?player=' + encodeURIComponent(pid));
+  const all = await api.get('history?player=' + encodeURIComponent(pid));
+  // the filter (period, games or training) applies to everything below it but the personal bests
+  const filt = { period: 'all', kind: 'all', ...store.get('stats.filter', {}) };
+  const hist = filterHistory(all, filt);
   const groups = playerStats(hist, pid);
   const name = (players.find((p) => p.id === pid) || {}).name || t('Player');
-  const heat = {};
-  const pos = [];
-  for (const r of hist.slice(-100)) {
-    for (const [k, v] of Object.entries((r.hist && r.hist[pid]) || {})) heat[k] = (heat[k] || 0) + v;
-    for (const p of (r.pos && r.pos[pid]) || []) pos.push(p);
-  }
+  const { heat, pos } = collectHits(hist, pid);
   const darts = Object.values(heat).reduce((a, b) => a + b, 0);
-  const heatCard = darts ? `<div class="card"><div class="row spread"><h3>${t('Where your darts land')}</h3><span class="mut">${t('{n} darts, last {m} sessions', { n: darts, m: Math.min(hist.length, 100) })}</span></div>
-    <div class="heatcell big">${boardSVG({ scatter: heat, pos, scatterMode: 'density' })}<div class="mut">${esc(topSegments(heat))}<br>Miss: ${Math.round(((heat.Miss || 0) / darts) * 100)}%<br><small>${
-      pos.length >= darts ? t('One dot per dart, where the board saw it.')
-        : t('One dot per dart: {p} of {n} where the board saw them, the others (typed in or corrected) at a random spot in the bed they hit.', { p: pos.length, n: darts })}</small></div></div></div>` : '';
-  const bests = personalBests(hist, pid);
+  const scoring = assess(all, pid, Date.now() / 1000).scoring;
+  const heatCard = darts || scoring.darts ? `<div class="card"><div class="row spread"><h3>${t('Hit map')}</h3><span class="mut">${t('{n} darts in {m} sessions', { n: darts, m: hist.filter((r) => r.hist && r.hist[pid]).length })}</span></div>
+    <div id="hitmap"></div></div>` : '';
+  const fchips = (list, key) => `<div class="segs">${list.map(([v, l]) => `<button data-f${key}="${v}" class="${filt[key] === v ? 'on' : ''}">${esc(t(l))}</button>`).join('')}</div>`;
+  const filterBar = all.length ? `<div class="hm-bar statfilter">${fchips(PERIODS, 'period')}${fchips(KINDS, 'kind')}</div>` : '';
+  const bests = personalBests(all, pid);
   const day = (ts) => new Date(ts * 1000).toLocaleDateString(locale(), { day: 'numeric', month: 'numeric', year: '2-digit' });
   const bestCard = Object.keys(bests).length ? `<div class="card"><h3>🏆 ${t('Personal bests')}</h3><table class="lg-table">${RECORDS.filter((r) => bests[r.id]).map((r) =>
     `<tr><td>${esc(t(r.label))}</td><td class="num"><b>${fmtRecord(r.id, bests[r.id].v)}</b></td><td class="mut">${day(bests[r.id].ts)}</td></tr>`).join('')}</table></div>` : '';
   $app.innerHTML = `<h1>${t('Statistics')}</h1><div class="pchips">${chips}</div>
     <h2>${esc(name)}</h2>
     ${bestCard}
+    ${filterBar}
     ${heatCard}
     ${groups.map((g) => `<div class="card">
       <div class="row spread"><h3>${esc(tr(g.title))}</h3><span class="mut">${t(g.count === 1 ? '{n} session' : '{n} sessions', { n: g.count })}${g.multi ? ` · ${t('{w} won of {m}', { w: g.wins, m: g.multi })}` : ''}</span></div>
       ${g.cards.length ? `<div class="kv">${g.cards.map(([k, v]) => `<div><b>${esc(v)}</b><span>${esc(t(k))}</span></div>`).join('')}</div>` : ''}
       ${g.series ? trendChart(g.series, t('{label} per session', { label: t(g.seriesLabel) })) : ''}
       ${g.doubles ? doublesGrid(g.doubles) : ''}
-    </div>`).join('') || `<p class="mut">${t('No games or training sessions recorded yet.')}</p>`}
+    </div>`).join('') || `<p class="mut">${t(all.length ? 'Nothing in this selection.' : 'No games or training sessions recorded yet.')}</p>`}
     ${hist.length ? `<h2>${t('Recent sessions')}</h2><div class="card"><table class="hist">${hist.slice(-25).reverse().map((r) => `<tr>
       <td>${fmtDate(r.ts)}</td><td><b>${esc(tr(r.title))}</b>${r.partial ? ` <span class="mut">${t('(stopped early)')}</span>` : ''}</td>
       <td class="mut">${esc(r.teams ? r.teams.map((tm) => tm.map((id) => (r.players.find((p) => p.id === id) || {}).name).join(' & ')).join(' vs ') : r.players.map((p) => p.name).join(', '))}</td>
       <td>${(r.winners ? r.winners.includes(pid) : r.winner === pid) && r.players.length > 1 ? '🏆' : ''}</td>
       <td><button class="ghost" data-delh="${r.id}" title="${t('Delete this record')}">✕</button></td></tr>`).join('')}</table></div>` : ''}
     <div class="card"><h3>${t('Download as a spreadsheet')}</h3><p class="mut" style="margin-top:0">${t('A CSV file for Excel, Numbers or LibreOffice: one row per player and game, with the date, the result and the numbers.')}</p>
-      <div class="row"><button id="csvme" ${hist.length ? '' : 'disabled'}>⬇ ${t('Games of {name}', { name: esc(name) })}</button><button id="csvall">⬇ ${t('All games')}</button></div></div>`;
+      <div class="row"><button id="csvme" ${all.length ? '' : 'disabled'}>⬇ ${t('Games of {name}', { name: esc(name) })}</button><button id="csvall">⬇ ${t('All games')}</button></div></div>`;
+  hitMap(document.getElementById('hitmap'), 'stats', [{ id: pid, label: name, heat, pos, aim: scoring.darts ? scoring : null }]);
+  $app.querySelectorAll('[data-fperiod],[data-fkind]').forEach((b) => b.onclick = () => {
+    store.set('stats.filter', { ...filt, ...(b.dataset.fperiod ? { period: b.dataset.fperiod } : { kind: b.dataset.fkind }) });
+    renderStats(pid);
+  });
   document.getElementById('csvme').onclick = () => exportGames(pid, name);
   document.getElementById('csvall').onclick = () => exportGames(null, t('all'));
   $app.querySelectorAll('[data-delh]').forEach((b) => b.onclick = async () => {
@@ -1325,6 +1373,14 @@ function briefingOf(g) {
       t('How many darts you need.'));
     case 'checkout': return common([t('{n} random finishes between {range}, {limit} darts for each.', { n: c.attempts, range: c.range, limit: c.limit })],
       t('How many you check out. Finishes do not change your level – they set your benchmark for next time.'));
+    case 'precision': {
+      const what = RANDOM[c.target] ? t({ rt: 'a new random treble every visit', rd: 'a new random double (or the bull) every visit', rb: 'a new random bed every visit – single, double or treble' }[c.target]) : c.target;
+      return common([t('Throw {n} darts at {target}. Aim at the middle of the bed: that is the spot every dart is measured from.', { n: c.darts, target: what }),
+        t('10 points within 5 mm of the spot, one less for every further 5 mm.')],
+        t('How many millimetres your darts land from the spot, how tight they group and where they drift. The measured distances feed your level directly – the most exact measure the trainer has.'));
+    }
+    case 'jdc': return common([t('Shanghai on 10 to 15, one dart at every double from D1 to D20 and the bull, then Shanghai on 15 to 20.')],
+      t('Your score (at most 3380). It sets your benchmark and feeds your doubles level.'));
     case 'ladder121': return common([t('Check out 121 within {limit} darts. Done: the next one is one higher. Missed: one down.', { limit: c.limit })],
       t('The highest finish you reach. It sets your benchmark; it does not change your level.'));
     default: return common([], '');
@@ -1347,6 +1403,87 @@ function showBriefing(b) {
   document.getElementById('briefok').focus();
 }
 function closeBriefing() { const el = document.getElementById('brief'); if (el) el.remove(); }
+
+// ------------------------------------------------------------------ interactive hit map (hits.js)
+// One board with four views – Beds and Numbers coloured by darts, Positions (one dot per dart) and
+// Aim (the aim map of the player's spread) – and, when there are several, a scope per player.
+// Tap a bed or a number for its numbers; tap it again to go back to the summary.
+const HM_VIEWS = [['beds', 'Beds'], ['numbers', 'Numbers'], ['positions', 'Positions'], ['aim', 'Aim']];
+const hmState = {};                                  // card id -> { view, scope, sel }
+
+const bedName = (k) => k === 'Bull' ? t('Bull') : k === '25' ? '25' : k === 'Miss' ? t('Miss')
+  : t({ S: 'Single {n}', D: 'Double {n}', T: 'Treble {n}' }[k[0]] || '{n}', { n: k.slice(1) });
+const pctTxt = (v) => `${String(v).replace('.', getLang() === 'de' ? ',' : '.')} %`;
+
+function hitDetailHTML(heat, key) {
+  const d = hitDetail(heat, key);
+  if (!d) return '';
+  if (key === 'Miss') return `<b>${t('Miss')}</b> · ${t('{n} darts', { n: d.n })} · ${pctTxt(d.pct)}`;
+  const split = d.number === 25
+    ? `25: ${pctTxt(d.split.S)} · ${t('Bull')}: ${pctTxt(d.split.D)}`
+    : `${t('single')} ${pctTxt(d.split.S)} · ${t('double')} ${pctTxt(d.split.D)} · ${t('treble')} ${pctTxt(d.split.T)}`;
+  const numName = d.number === 25 ? t('Bull') : String(d.number);
+  if (key[0] === 'N') {
+    return `<b>${esc(numName)}</b> · ${t('{n} darts', { n: d.n })} · ${pctTxt(d.pct)}${d.rank ? ` · ${t('#{r} most hit', { r: d.rank })}` : ''}
+      ${d.n ? `<br><span class="mut">${split}</span>` : ''}`;
+  }
+  return `<b>${esc(bedName(key))}</b> · ${t('{n} darts', { n: d.n })} · ${pctTxt(d.pct)}${d.rank ? ` · ${t('#{r} most hit', { r: d.rank })}` : ''}
+    ${d.numTotal ? `<br><span class="mut">${t('{what} overall: {n} darts ({p})', { what: esc(numName), n: d.numTotal, p: pctTxt(d.numPct) })} – ${split}</span>` : ''}`;
+}
+
+/**
+ * Mount the hit map in el. scopes: [{ id, label, heat, pos, mark?, aim? }]; aim (a measured spread,
+ * as assess() returns it) adds the Aim view. The view is remembered on this device.
+ */
+function hitMap(el, id, scopes) {
+  if (!el || !scopes.length) return;
+  const st = (hmState[id] = hmState[id] || { view: store.get('hitview', 'beds'), scope: scopes[0].id, sel: null });
+  const draw = () => {
+    if (!scopes.some((x) => x.id === st.scope)) st.scope = scopes[0].id;
+    const sc = scopes.find((x) => x.id === st.scope);
+    const views = HM_VIEWS.filter(([v]) => v !== 'aim' || sc.aim);
+    if (!views.some(([v]) => v === st.view)) st.view = 'beds';
+    if (st.sel && (st.view === 'numbers') !== (st.sel[0] === 'N')) st.sel = null;      // a bed in Numbers, a number in Beds
+    const sum = hitSummary(sc.heat);
+    const seg = (list, attr, cur) => `<div class="segs">${list.map(([v, l]) => `<button ${attr}="${esc(v)}" class="${v === cur ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>`;
+    let board = '', side = '';
+    if (st.view === 'aim') {
+      if (sc.aim.enough) {
+        const a = aimParts(sc.aim);
+        board = a.svg;
+        side = `<p><b>${esc(a.where)}</b></p><p class="mut">${a.worth}</p>${aimScale()}`;
+      } else side = `<p class="mut">${aimWaiting(sc.aim)}</p>`;
+    } else if (!sum.darts) {
+      side = `<p class="mut">${t('No darts in this selection.')}</p>`;
+    } else {
+      const by = st.view === 'numbers' ? 'numbers' : 'beds';
+      board = st.view === 'positions'
+        ? boardSVG({ scatter: sc.heat, pos: sc.pos || [], scatterMode: 'density', mark: sc.mark || null, pick: 'beds', sel: st.sel })
+        : boardSVG({ fill: { heat: sc.heat, by }, pick: by, sel: st.sel });
+      const [lo, hi] = by === 'numbers' ? sum.numbers : sum.beds;
+      const scale = st.view === 'positions' ? ''
+        : `<div class="hm-scale"><span>${lo}</span><i style="background:${VIRIDIS_CSS}"></i><span>${hi}</span></div><p class="mut hm-unit">${t(by === 'numbers' ? 'darts per number' : 'darts per bed')}</p>`;
+      const info = st.sel ? hitDetailHTML(sc.heat, st.sel)
+        : `${t('{n} darts', { n: sum.darts })} · ${t('Miss')} ${pctTxt(sum.darts ? Math.round((1000 * sum.misses) / sum.darts) / 10 : 0)}<br><span class="mut">${esc(topSegments(sc.heat))}</span>`;
+      const exact = (sc.pos || []).length;
+      const note = st.view !== 'positions' ? `<p class="mut hm-hint">${t('Tap a bed or a number for its numbers.')}</p>`
+        : `<p class="mut hm-hint">${exact >= sum.darts ? t('One dot per dart, where the board saw it.')
+          : t('One dot per dart: {p} of {n} where the board saw them, the others (typed in or corrected) at a random spot in the bed they hit.', { p: exact, n: sum.darts })}</p>`;
+      side = `${scale}<div class="hm-info">${info}</div>${note}`;
+    }
+    el.innerHTML = `<div class="hm-bar">${seg(views.map(([v, l]) => [v, t(l)]), 'data-hv', st.view)}${scopes.length > 1 ? seg(scopes.map((x) => [x.id, x.label]), 'data-hs', st.scope) : ''}</div>
+      <div class="hm-body">${board ? `<div class="hm-board">${board}</div>` : ''}<div class="hm-side">${side}</div></div>`;
+  };
+  el.onclick = (e) => {
+    const v = e.target.closest('[data-hv]'), sc = e.target.closest('[data-hs]'), k = e.target.closest('[data-k]');
+    if (v) { st.view = v.dataset.hv; store.set('hitview', st.view); }
+    else if (sc) { st.scope = sc.dataset.hs; }
+    else if (k) { st.sel = st.sel === k.dataset.k ? null : k.dataset.k; }
+    else return;
+    draw();
+  };
+  draw();
+}
 
 // ---- where to aim (aim.js): a heat map of points per dart for the player's spread
 const AIM_RAMP = [[0, [12, 24, 52]], [0.4, [38, 78, 150]], [0.65, [32, 170, 160]], [0.85, [245, 211, 94]], [1, [255, 77, 46]]];
@@ -1371,10 +1508,8 @@ function aimImage(m) {
   return c.toDataURL();
 }
 
-function aimCard(S) {
-  const head = `<h3>${t('Where to aim')}</h3>`;
-  if (!S.darts) return '';
-  if (!S.enough) return `<div class="card">${head}<p class="mut">${t('Shown once the trainer has measured your scoring ({n} of {min} darts).', { n: Math.round(S.darts), min: MIN_DARTS.scoring })}</p></div>`;
+/** the aim map of a measured scoring spread S: { svg, where (what to do), worth (points per visit) } */
+function aimParts(S) {
   const m = aimMap(S.sigma), adv = aimAdvice(S.sigma), b = adv.best;
   const [tx, ty] = aimPoint({ n: 20, m: 3 });
   const visit = (ppd) => Math.round(3 * ppd);
@@ -1386,11 +1521,22 @@ function aimCard(S) {
     { x: tx, y: ty, kind: 'ref', title: 'T20' },
     ...(adv.stay ? [] : [{ x: b.x, y: b.y, kind: 'best', title: esc(t('Best spot for you')) }]),
   ] } });
+  const worth = `${t('Aiming at T20 (dashed ring) you score ≈ {a} points per visit.', { a: visit(adv.t20) })}
+      ${adv.stay ? t('No other spot gives you a point per visit or more.') : t('At the marked spot ≈ {b}, that is {g} more.', { b: visit(b.ppd), g: adv.gain.toFixed(1) })}`;
+  return { svg, where, worth };
+}
+const aimScale = () => `<div class="aimscale"><span>${t('fewer points')}</span><i style="background:linear-gradient(90deg, ${AIM_RAMP.map(([f, c]) => `rgb(${c}) ${f * 100}%`).join(', ')})"></i><span>${t('more')}</span></div>`;
+const aimWaiting = (S) => t('Shown once the trainer has measured your scoring ({n} of {min} darts).', { n: Math.round(S.darts), min: MIN_DARTS.scoring });
+
+function aimCard(S) {
+  const head = `<h3>${t('Where to aim')}</h3>`;
+  if (!S.darts) return '';
+  if (!S.enough) return `<div class="card">${head}<p class="mut">${aimWaiting(S)}</p></div>`;
+  const { svg, where, worth } = aimParts(S);
   return `<div class="card">${head}<div class="aimbox">${svg}<div class="aimtext">
     <p><b>${esc(where)}</b></p>
-    <p>${t('Aiming at T20 (dashed ring) you score ≈ {a} points per visit.', { a: visit(adv.t20) })}
-      ${adv.stay ? t('No other spot gives you a point per visit or more.') : t('At the marked spot ≈ {b}, that is {g} more.', { b: visit(b.ppd), g: adv.gain.toFixed(1) })}</p>
-    <div class="aimscale"><span>${t('fewer points')}</span><i style="background:linear-gradient(90deg, ${AIM_RAMP.map(([f, c]) => `rgb(${c}) ${f * 100}%`).join(', ')})"></i><span>${t('more')}</span></div>
+    <p>${worth}</p>
+    ${aimScale()}
     <p class="mut"><small>${t('For scoring, when the game does not ask for a number. Worked out from your scoring spread (≈ {s} mm) – the model assumes your darts scatter the same in every direction. The tighter your darts, the more T20 pays; with a wider spread T19 or the area around the bull score more, because a miss there still lands on big numbers.', { s: Math.round(S.sigma) })}</small></p>
   </div></div></div>`;
 }
@@ -1411,7 +1557,7 @@ async function trainerData(pid) {
   let saved = (all && all[pid]) || {};
   if (A.overall.enough && !saved.startSigma) saved = await api.send('PUT', 'trainer/' + pid, { startSigma: A.overall.sigma });
   const prefs = prefsOf({ [pid]: saved }, pid);
-  return { hist, now, A, saved, prefs, nd: nextDrill(A, prefs, hist, pid, now) };
+  return { hist, now, A, saved, prefs, nd: nextDrill(A, prefs, hist, pid, now, { board: boardCounts() }) };
 }
 
 async function renderTrainer(pid) {
@@ -1453,6 +1599,19 @@ async function renderTrainer(pid) {
     ${nd.goal ? `<p class="tr-goal">🎯 ${esc(goalText(nd.goal))}</p>` : ''}
     <div class="row"><button id="trstart" class="primary">${t('Start')}</button>${G.settings.length ? `<button id="trchange" class="ghost">${t('Change settings')}</button>` : ''}</div></div>`;
 
+  // ---- every drill, to pick one yourself
+  const drills = allDrills(A, prefs, hist, pid);
+  const allCard = `<div class="card"><details${store.get('trainer.all', false) ? ' open' : ''} id="trall"><summary><h3 style="display:inline">${t('All drills')}</h3>
+      <span class="mut"> · ${t('pick one yourself')}</span></summary>
+    <table class="lg-table tr-all">${drills.map((d, k) => {
+      const DG = BY_ID[d.type], notes = [];
+      if (d.board && !boardCounts()) notes.push(t('best with the board – typed darts only count by their bed'));
+      if (!d.fits) notes.push(t('set for another level'));
+      return `<tr><td><b>${esc(tr(DG.title))}</b> <span class="chip">${esc(areaName(d.area))}</span><br>
+        <span class="mut">${[esc(drillSettings(DG, d.cfg)), d.goal ? `🎯 ${esc(goalText(d.goal))}` : ''].filter(Boolean).join(' · ')}${notes.length ? `<br>${esc(notes.join(' · '))}` : ''}</span></td>
+        <td class="num"><button data-drill="${k}" class="${d.id === nd.id ? 'primary' : ''}">${t('Start')}</button></td></tr>`;
+    }).join('')}</table></details></div>`;
+
   // ---- progress
   const day = (ts) => new Date(ts * 1000).toLocaleDateString(locale(), { day: 'numeric', month: 'numeric' });
   const prog = progress(hist, pid, now), imp = improvement(hist, pid, now);
@@ -1484,8 +1643,10 @@ async function renderTrainer(pid) {
     <p class="mut"><small>${t('Saved on the box for {name}.', { name: esc(player.name) })}</small></p></div>`;
 
   $app.innerHTML = `<h1>${t('Trainer')}</h1><div class="pchips">${chips}</div><h2>${esc(player.name)}</h2>
-    ${todayCard(hist, pid, now, prefs)}${drillCard}${levelCard}${aimCard(A.scoring)}${progressCard}${settingsCard}`;
+    ${todayCard(hist, pid, now, prefs)}${drillCard}${allCard}${levelCard}${aimCard(A.scoring)}${progressCard}${settingsCard}`;
   document.getElementById('trstart').onclick = () => startDrill(nd, player);
+  document.getElementById('trall').ontoggle = (e) => store.set('trainer.all', e.target.open);
+  $app.querySelectorAll('[data-drill]').forEach((b) => b.onclick = () => startDrill(drills[+b.dataset.drill], player));
   const ch = document.getElementById('trchange');
   if (ch) ch.onclick = () => {
     const { trainer, drill, goal, ...plain } = nd.cfg;

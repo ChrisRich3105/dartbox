@@ -3,7 +3,9 @@ import { parse, checkout, setupShot, label, score, bedAt as bedAtMM, boardPos, p
 import { fairStarts, averageOf } from '../js/handicap.js';
 import { personalBests, newBests, recordValues, activity } from '../js/records.js';
 import { X01, Cricket, AroundTheClock, Shanghai, Killer, HalveIt, CountUp, Baseball, Gotcha, Golf, Scram, NineLives } from '../js/games.js';
-import { Bobs27, Doubles, CheckoutPractice, TargetPractice, AtcTraining, X01Training, Ladder121, JdcChallenge } from '../js/training.js';
+import { Bobs27, Doubles, CheckoutPractice, TargetPractice, AtcTraining, X01Training, Ladder121, JdcChallenge, Precision } from '../js/training.js';
+import { offset, estDist, dartPoints, grouping, biasOf, randomTargets, expectedDist, aimSpot } from '../js/precision.js';
+import { allDrills } from '../js/trainer.js';
 import { playerStats } from '../js/stats.js';
 import { boardSVG } from '../js/dartboard.js';
 import { BOT_LEVELS, botPlayer, aimPoint, throwAt, botDart } from '../js/bots.js';
@@ -19,6 +21,7 @@ import { ppd } from '../js/skill.js';
 import { seedOrder, groupsOf, roundRobin, tournamentState, formatOk, playable } from '../js/tournament.js';
 import { idleSlides } from '../js/idle.js';
 import { field, csvText, csvFormat, gameRows, GAME_COLUMNS, tournamentRows } from '../js/csv.js';
+import { numberOf, numberTotals, hitSummary, hitDetail, collectHits, filterHistory } from '../js/hits.js';
 
 const P = (...names) => names.map((n, i) => ({ id: 'p' + i, name: n }));
 const results = [];
@@ -960,6 +963,83 @@ export function run() {
     const st = tournamentState(T, [{ ...H[0], id: 'h1', cfg: { tournament: { id: 't1', match: 'k0-1' } }, players: [{ id: 'b', name: 'Ben' }, { id: 'c', name: 'Cem' }], winner: 'b', score: { b: { legs: 2 }, c: { legs: 0 } } }]);
     const tr2 = tournamentRows(T, st, { stage: (m) => m.key, history: [{ id: 'h1', ts }] });
     eq('csv: tournament matches', tr2.matches, [['k0-1', 'Ben', 'Cem', '2–0', 'Ben', '2026-12-15 20:05'], ['k1-0', 'Anna', 'Ben', '', '', '']]);
+  }
+
+  // ---- hit map (hits.js, dartboard fill/pick)
+  {
+    const heat = { S20: 10, T20: 4, D20: 1, S1: 3, S5: 2, '25': 3, Bull: 1, Miss: 6 };
+    eq('hits: number of a bed', [numberOf('T20'), numberOf('25'), numberOf('Bull'), numberOf('Miss')], [20, 25, 25, null]);
+    eq('hits: per number', numberTotals(heat)[20], { total: 15, S: 10, D: 1, T: 4 });
+    eq('hits: bulls as one number', numberTotals(heat)[25], { total: 4, S: 3, D: 1, T: 0 });
+    eq('hits: summary', hitSummary(heat), { darts: 30, misses: 6, board: 24, beds: [1, 10], numbers: [2, 15] });
+    const t20 = hitDetail(heat, 'T20');
+    eq('hits: a tapped bed', [t20.n, t20.pct, t20.numTotal, t20.numPct, t20.split, t20.rank], [4, 13.3, 15, 50, { S: 66.7, D: 6.7, T: 26.7 }, 2]);
+    const n20 = hitDetail(heat, 'N20');
+    eq('hits: a tapped number', [n20.n, n20.pct, n20.rank], [15, 50, 1]);
+    eq('hits: a number never hit', [hitDetail(heat, 'N7').n, hitDetail(heat, 'N7').rank], [0, null]);
+    eq('hits: misses', hitDetail(heat, 'Miss'), { key: 'Miss', n: 6, pct: 20, number: null });
+    const recs = [{ ts: 1000, hist: { a: { T20: 1 }, b: { S1: 2 } }, pos: { a: [[1, -103, 'T20']] } }, { ts: 2000, training: true, hist: { a: { T20: 2, Miss: 1 } } }];
+    eq('hits: collected per player', collectHits(recs, 'a'), { heat: { T20: 3, Miss: 1 }, pos: [[1, -103, 'T20']] });
+    const now = 2000 + 86400 * 3;
+    eq('hits: filter by period and kind', [filterHistory(recs, { period: '7' }, now).length, filterHistory(recs, { period: 'all', kind: 'training' }, now).length,
+      filterHistory(recs, { kind: 'games' }, now).length, filterHistory([{ ts: 10 }], { period: '7' }, 10 + 86400 * 8).length], [2, 1, 1, 0]);
+    const svg = boardSVG({ fill: { heat, by: 'beds' }, pick: 'beds', sel: 'S20' });
+    eq('hits: beds coloured, every bed tappable, the selection outlined',
+      [(svg.match(/class="b-fill"/g) || []).length, (svg.match(/class="b-pick"/g) || []).length, (svg.match(/class="b-sel"/g) || []).length], [10, 82, 2]);   // S20, S1, S5: inner and outer single each
+    const nsvg = boardSVG({ fill: { heat, by: 'numbers' }, pick: 'numbers', sel: 'N25' });
+    eq('hits: numbers coloured and tappable', [(nsvg.match(/class="b-fill"/g) || []).length, (nsvg.match(/data-k="N/g) || []).length, (nsvg.match(/class="b-sel"/g) || []).length], [4, 21, 2]);
+  }
+
+  // ---- precision drills (precision.js, Precision, skill from distances, trainer)
+  {
+    const r1 = (v) => Math.round(v * 10) / 10;
+    const o = offset('T20', 3, -108);
+    eq('precision: offset at T20 (outward = up, clockwise = right)', [r1(o.u), r1(o.v), r1(o.dist)], [3, 5, 5.8]);
+    const [x6, y6] = aimSpot('T6'), o6 = offset('T6', x6 + 4, y6 + 2);
+    eq('precision: offset at T6 turned into the target frame', [r1(o6.v), r1(o6.u)], [4, 2]);
+    eq('precision: bull frame is up/right', [offset('Bull', 2, -3).u, offset('Bull', 2, -3).v], [2, 3]);
+    eq('precision: points per dart', [0, 4.9, 5, 12, 49.9, 50, 80].map(dartPoints), [10, 10, 9, 8, 1, 0, 0]);
+    eq('precision: typed darts by their bed', [estDist('T20', 'T20'), Math.round(estDist('T20', 'S20')), Math.round(estDist('D16', 'D8')), estDist('T20', 'Miss')], [0, 31, 52, null]);   // D16 and D8 are neighbours
+    const g = grouping([[0, 5], [2, 7], [-2, 6], [1, 4], [-1, 8], [0, 6]]);
+    eq('precision: grouping', [g.n, r1(g.mean[0]), r1(g.mean[1]), r1(g.avgDist)], [6, 0, 6, 6.1]);
+    eq('precision: drift found', biasOf(g), [{ axis: 'v', mm: 6, dir: 'out' }]);
+    eq('precision: no drift without a clear offset', biasOf(grouping([[3, 3], [-3, -3], [3, -3], [-3, 3], [1, 0], [-1, 0]])), []);
+    eq('precision: a stuck random source cannot hang it', randomTargets('rd', 5, () => 0.999).length, 5);
+    const rs = randomTargets('rt', 50);
+    eq('precision: random trebles', [rs.length, rs.every((tg) => /^T\d+$/.test(tg)), rs.every((tg, k) => !k || tg !== rs[k - 1])], [50, true, true]);
+
+    const gm = new Precision({ target: 'T20', darts: 6 }, P('Ann'));
+    gm.dart({ n: 20, m: 3, x: 0, y: -103 }); gm.dart({ n: 20, m: 1, x: 0, y: -115 }); gm.dart({ n: 20, m: 3 }); gm.next();
+    gm.dart({ n: 1, m: 1 }); gm.dart({ n: 0, m: 0 }); gm.dart({ n: 20, m: 3, x: 1, y: -104 });
+    const sm = gm.summary(0);
+    eq('precision: a session', [sm.darts, sm.measured, sm.est, sm.hits, sm.points, sm.avgDist, sm.dist.scoring[0], gm.s.matchOver],
+      [6, 3, 2, 3, 10 + 8 + 10 + 1 + 0 + 10, 4.5, 3, true]);   // typed S1 aiming at T20: ≈ 48 mm, 1 point
+    const gr = new Precision({ target: 'rt', darts: 9 }, P('Ann', 'Ben'));
+    const first = gr.target(0);
+    for (let k = 0; k < 3; k++) gr.dart({ n: 0, m: 0 });
+    gr.next();
+    eq('precision: both players get the same random target', gr.target(1), first);
+    for (let k = 0; k < 3; k++) gr.dart({ n: 0, m: 0 });
+    gr.next();
+    eq('precision: a new target every visit', [gr.target(0) !== first, gr.targets()[0].m], [true, 3]);
+    eq('precision: the caller names it', gr.callTurn(0), 'target ' + gr.target(0));
+
+    // the level from measured distances: darts thrown with sigma 18 mm come out near 18
+    let seed = 7; const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const gauss = () => Math.sqrt(-2 * Math.log(Math.max(rand(), 1e-12))) * Math.cos(2 * Math.PI * rand());
+    let s2 = 0; for (let k = 0; k < 400; k++) { const a = 18 * gauss(), b = 18 * gauss(); s2 += a * a + b * b; }
+    const A = assess([{ ts: 1000, stype: 'precision', training: true, stats: { a: { dist: { scoring: [400, s2] } } } }], 'a', 2000);
+    eq('precision: level from distances', [Math.abs(A.scoring.sigma - 18) < 1.5, A.scoring.enough, A.doubles.darts], [true, true, 0]);
+    eq('precision: expected distance', Math.round(expectedDist(20) * 10) / 10, 25.1);
+
+    const B = assess([{ ts: 1000, stype: 'precision', training: true, stats: { a: { dist: { scoring: [300, 2 * 300 * 400], doubles: [100, 2 * 100 * 400] } } } }], 'a', 2000);
+    const pre = { lastCheck: 1500, overall: B.overall, scoring: B.scoring, doubles: B.doubles, checks: [] };
+    const types = (board) => new Set(Array.from({ length: 12 }, (_, k) => nextDrill(pre, { focus: 'scoring' }, Array.from({ length: k }, (_, j) => ({ ts: j, cfg: { trainer: true, drill: ['precT20', 'x01', 't20', 't19', 'precRT'][j % 5] }, stats: { a: {} } })), 'a', 2000, { board }).type));
+    eq('trainer: precision only with the board', [types(true).has('precision'), types(false).has('precision')], [true, false]);
+    const all = allDrills(pre, {}, [], 'a');
+    const pt = all.find((d) => d.id === 'precT20');
+    eq('trainer: every drill to pick', [all.length >= 15, pt.goal.metric, pt.goal.value, pt.cfg.trainer, pt.board], [true, 'avgDist', Math.round(expectedDist(20 * 0.93)), true, true]);
+    eq('trainer: drills without a level have no model goal', allDrills({ overall: { enough: false }, scoring: {}, doubles: {} }, {}, [], 'a').find((d) => d.id === 'precT20').goal, null);
   }
 
   const failed = results.filter((r) => !r.ok);

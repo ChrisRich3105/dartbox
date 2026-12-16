@@ -11,7 +11,8 @@
 // on doubles and bull). Only results whose aim is known count; checkout practice and the 121
 // ladder depend on their range and limits and are left out.
 //
-// Estimate: weighted maximum likelihood on a sigma grid – binomial for hits, normal for points.
+// Estimate: weighted maximum likelihood on a sigma grid – binomial for hits, normal for points,
+// and for darts whose spot the board measured (precision drills) the normal spread itself.
 // Newer sessions weigh more (half-life HALF_LIFE days, window WINDOW days); the skill check
 // counts double. Interval: 95 % from the likelihood ratio, widened by Kish's correction for the
 // weights, so weighting never pretends to more certainty than the darts give.
@@ -89,7 +90,7 @@ export function levelOf(sigma) {
 export const levelIndex = (id) => [...BOT_LEVELS].sort((a, b) => b.sigma - a.sigma).findIndex((l) => l.id === id);
 
 // ------------------------------------------------------------------ observations from the history
-// { area, kind: 'hit'|'pts', spec, n, h (hits) | sum (points), ts, w (extra weight) }
+// { area, kind: 'hit'|'pts'|'dist', spec, n, h (hits) | sum (points) | s2 (sum of squared distances, mm²), ts, w (extra weight) }
 const TREBLE_AIM = /^T(1[5-9]|20)$/;
 
 /** what one history record says about player pid's spread */
@@ -119,6 +120,9 @@ export function observations(rec, pid) {
       else if (tg === 'Bull') hits('Bull', +st.exact || 0, +st.darts || 0);
       break;
     }
+    case 'precision':                    // measured distances from the aim spot, per area
+      for (const [area, [n, s2]] of Object.entries(st.dist || {})) if (n > 0 && (area === 'scoring' || area === 'doubles')) out.push({ area, kind: 'dist', n, s2: +s2, ts });
+      break;
     case 'skillcheck':
       pts('T20', +st.p1points || 0, +st.p1darts || 0);
       hits('D', (+st.p2hits || 0) - (+st.p2bullHits || 0) + (+st.p3hits || 0), (+st.p2darts || 0) - (+st.p2bullDarts || 0) + (+st.p3darts || 0));
@@ -134,7 +138,10 @@ export function observations(rec, pid) {
 function logLik(obs, sigma) {
   let ll = 0;
   for (const o of obs) {
-    if (o.kind === 'hit') {
+    if (o.kind === 'dist') {
+      // a normal spread sigma in x and y: density 1/(2πσ²) · exp(-r²/2σ²) per dart
+      ll += o.wt * (-o.s2 / (2 * sigma * sigma) - 2 * o.n * Math.log(sigma));
+    } else if (o.kind === 'hit') {
       const p = pHit(o.spec, sigma);
       ll += o.wt * (o.h * Math.log(p) + (o.n - o.h) * Math.log(1 - p));
     } else {

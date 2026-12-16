@@ -5,6 +5,17 @@ All notable changes. The section of a version is used as its GitHub release note
 
 Format: `## vX.Y.Z – YYYY-MM-DD`, newest first.
 
+## v1.16.0 – 2026-12-16
+
+A precision trainer, and statistics you can tap.
+
+- **Precision drills** (new training mode, and in the trainer): aim at a target – T20, T19, D16, the bull, or a new random treble, double or bed every visit, called out by the caller – and the board measures how many millimetres every dart lands from the spot: 10 points within 5 mm, one less for every further 5 mm. Afterwards a zoomed target shows your **grouping**: how far off you are on average, how tight your darts group, where they drift (*5 mm too far out and 3 mm clockwise*) and which level that spread equals. The measured distances feed your trainer level directly. Typed darts count by their bed, so it works without the board too.
+- **All drills** in the trainer: next to the suggested drill, every drill is listed with settings and a goal for your level – start any of them yourself. New in the trainer's rotation: five precision drills (while the board is on) and the JDC Challenge.
+
+- **Hit map** on the statistics page and after every game, with four views: *Beds* colours every bed by how often it was hit, *Numbers* the whole numbers, *Positions* shows one dot per dart, *Aim* where you score most for your spread. Tap a bed or a number for its darts, share and rank, and the split of the number into single, double and treble.
+- After a game, switch the hit map between the whole game and each player.
+- **Filter the statistics** by period (7 days, 30 days, a year, all time) and by games or training. Personal bests always count all time.
+
 ## v1.15.1 – 2026-12-15
 
 - Fixed: a phone or laptop that started a game lost its game sounds and caller for the rest of the match after the browser was closed and opened again, or after the box restarted mid-game. The box now recognises the device, not the browser tab.
